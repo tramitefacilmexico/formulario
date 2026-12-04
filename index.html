@@ -1310,6 +1310,14 @@ function arranca() {
     card2.appendChild(h('p', { class: 'ayuda', text: 'Escribe su nombre completo, como aparece en el pasaporte. Tendrá su propio formulario.' }));
     var cont = h('div', {}), ni = cajasNombres(cont);
     card2.appendChild(cont);
+    // grupos con variantes (USA Nuevo / Renovación, China estándar / integral): se elige el trámite de la persona que se agrega
+    var selVar = null;
+    if ((DATA.variantes || []).length > 1) {
+      selVar = h('select', { id: 'sel-variante' });
+      DATA.variantes.forEach(function (v) { var op = h('option', { value: v.f, text: v.tipo }); if (v.f === QS.get('f')) op.selected = true; selVar.appendChild(op); });
+      card2.appendChild(h('p', { class: 'ayuda', text: '¿Qué trámite hace esta persona?' }));
+      card2.appendChild(selVar);
+    }
     var msg = h('div', { class: 'msg' });
     var mas = h('button', { class: 'ghost', type: 'button', text: '+ Otra más' });
     mas.addEventListener('click', function () { ni.agrega().focus(); });
@@ -1318,7 +1326,7 @@ function arranca() {
       var nombres = ni.valores();
       if (!nombres.length || nombres.some(function (x) { return x.length < 3; })) { msg.textContent = 'Escribe el nombre completo'; msg.style.display = 'block'; return; }
       msg.style.display = 'none'; go.disabled = true; go.textContent = 'Agregando…';
-      run('crearPersonas', QS.get('o'), QS.get('k'), QS.get('f'), nombres).then(function () { location.href = pedidoUrl('&g=1'); })
+      run('crearPersonas', QS.get('o'), QS.get('k'), QS.get('f'), nombres, selVar ? selVar.value : '').then(function () { location.href = pedidoUrl('&g=1'); })
         .catch(function (e) { go.disabled = false; go.textContent = 'Agregar'; msg.textContent = e.message; msg.style.display = 'block'; });
     });
     card2.appendChild(h('div', { class: 'f' }, [msg, mas, DOM.createTextNode(' '), go]));
