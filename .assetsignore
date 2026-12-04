@@ -1,0 +1,4 @@
+.git
+.wrangler
+.assetsignore
+node_modules
