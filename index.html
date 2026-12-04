@@ -1303,7 +1303,7 @@ function arranca() {
       var b = h('button', { class: enviado ? 'ghost' : 'send', type: 'button', text: enviado ? 'Ver o corregir' : 'Llenar formulario' });
       b.addEventListener('click', function () { location.href = pedidoUrl('&p=' + p.n); });
       card.appendChild(h('div', { class: 'persona' + (p.estado === 'Completo' ? ' ok' : '') }, [
-        h('div', {}, [h('b', { text: p.nombre || ('Persona ' + p.n) }), h('span', { class: 'pest', text: ESTADOS[p.estado] || p.estado })]), b]));
+        h('div', {}, [h('b', { text: p.nombre || ('Persona ' + p.n) }), h('span', { class: 'pest', text: (p.tramite ? p.tramite + ' · ' : '') + (ESTADOS[p.estado] || p.estado) })]), b]));
     });
     var card2 = h('section', { class: 'card' });
     card2.appendChild(h('h2', { text: 'Agregar otra persona' }));
