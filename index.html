@@ -1012,10 +1012,18 @@ function arranca() {
       })
       .catch(function (e) {
         if (etapa === 'finalizar') { confirmaEnvio(e); return; }   // lo importante ya llegó: solo falta confirmar
-        reportaFallo(etapa, e);
+        reportaFallo(etapa + ' [' + envios.map(function (x) { return Math.round(x.file.size / 1024) + 'KB ' + (x.file.type || '?'); }).join(', ').slice(0, 80) + ']', e);
         var b = h('button', { class: 'send', type: 'button', text: 'Volver al formulario' }); b.addEventListener('click', cierra);
+        var sin = null;
+        if (etapa === 'subir') {   // tus respuestas ya llegaron; si los archivos no suben, se puede terminar sin ellos y mandarlos después
+          sin = h('button', { class: 'send', type: 'button', text: 'Enviar sin los archivos por ahora' });
+          sin.addEventListener('click', function () {
+            overlay(h('div', {}, [h('h2', { text: 'Enviando' }), h('p', { text: 'Terminando tu envío…' })]));
+            run('finalizar', DATA.token).then(function (r) { listo(r.faltan || []); }).catch(function (e2) { confirmaEnvio(e2); });
+          });
+        }
         var re = h('button', { class: 'send', type: 'button', text: 'Reintentar ahora' }); re.addEventListener('click', envioFinal);   // retoma donde se quedó: lo ya subido no se repite
-        overlay(h('div', {}, [h('h2', { text: 'No se pudo enviar' }), h('p', { text: String(e.message || e) }), h('p', { class: 'help', text: 'Tus respuestas siguen aquí y lo que ya se subió no se pierde. Pulsa «Reintentar ahora»; si vuelve a fallar, espera un minuto y prueba otra vez.' }), re, DOM.createTextNode(' '), b]));
+        overlay(h('div', {}, [h('h2', { text: 'No se pudo enviar' }), h('p', { text: String(e.message || e) }), h('p', { class: 'help', text: 'Tus respuestas siguen aquí y lo que ya se subió no se pierde. Pulsa «Reintentar ahora»; si vuelve a fallar, espera un minuto y prueba otra vez.' + (sin ? ' Tus respuestas ya llegaron: si los archivos no suben, puedes terminar sin ellos y mandarlos por WhatsApp.' : '') }), re, DOM.createTextNode(' ')].concat(sin ? [sin, DOM.createTextNode(' ')] : [], [b])));
       });
   }
 
