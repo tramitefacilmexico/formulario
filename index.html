@@ -1397,7 +1397,7 @@ function arranca() {
         clearTimeout(timer);
         if (intento < 5) { msg('Cargando formulario… Google está tardando más de lo normal, no cierres la página (intento ' + (intento + 1) + ' de 5)'); setTimeout(function () { carga(intento + 1); }, 1500 * intento); return; }
         box.textContent = 'No se pudo cargar el formulario. Revisa tu internet y ';
-        var a = document.createElement('a'); a.href = location.href; a.textContent = 'toca aquí para reintentar'; box.appendChild(a); box.appendChild(document.createTextNode('. Si sigue igual, prueba con otra red (datos móviles o wifi) o '); var w = document.createElement('a'); w.href = 'https://wa.me/525526906088?text=' + encodeURIComponent('Hola, no me carga mi formulario'); w.textContent = 'escríbenos por WhatsApp'; box.appendChild(w); box.appendChild(document.createTextNode('.'));
+        var a = document.createElement('a'); a.href = location.href; a.textContent = 'toca aquí para reintentar'; box.appendChild(a); box.appendChild(document.createTextNode('. Si sigue igual, prueba con otra red (datos móviles o wifi) o ')); var w = document.createElement('a'); w.href = 'https://wa.me/525526906088?text=' + encodeURIComponent('Hola, no me carga mi formulario'); w.textContent = 'escríbenos por WhatsApp'; box.appendChild(w); box.appendChild(document.createTextNode('.'));
       });
   }
   carga(1);
