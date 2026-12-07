@@ -160,6 +160,8 @@
   @media (prefers-reduced-motion:reduce){ * { transition:none !important; } }
   .infowrap { position:relative; }
   .infopop { position:absolute; top:2px; left:0; right:0; z-index:20; background:#fff; border:1px solid var(--navy); border-radius:8px; padding:10px 12px; font-size:14px; line-height:1.45; color:var(--navy); white-space:pre-line; box-shadow:0 8px 24px rgba(0,0,0,.18); }
+  .tipbtn.destacado { width:32px; height:32px; font-size:19px; background:#ffd21f; border:2px solid #c99700; color:#1b2a4a; box-shadow:0 0 0 4px rgba(255,210,31,.35); }
+  .tipbtn.destacado[aria-expanded=true] { background:#f2b800; color:#1b2a4a; }
 </style>
 </head>
 <body>
@@ -430,7 +432,7 @@ function arranca() {
     wrap.appendChild(lab);
     if (f.info) {   // botón «i»: explicación larga en un recuadro flotante, al pasar el mouse o al tocar
       var infoEl = h('div', { class: 'infopop', role: 'tooltip', hidden: '', text: f.info });
-      var infoBtn = h('button', { type: 'button', class: 'tipbtn', 'aria-label': 'Más información', 'aria-expanded': 'false', text: 'i' });
+      var infoBtn = h('button', { type: 'button', class: 'tipbtn destacado', 'aria-label': 'Más información', 'aria-expanded': 'false', text: 'i' });
       var fijo = false, verInfo = function (v) { infoEl.hidden = !v; infoBtn.setAttribute('aria-expanded', v ? 'true' : 'false'); };
       infoBtn.addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); fijo = !fijo; verInfo(fijo); });
       infoBtn.addEventListener('pointerenter', function (ev) { if (ev.pointerType === 'mouse') verInfo(true); });
