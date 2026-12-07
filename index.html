@@ -416,7 +416,7 @@ function arranca() {
       return wdc;
     }
     if (f.type === 'aviso') {   // texto informativo que se muestra según una condición; no es pregunta y no guarda respuesta
-      var wav = h('div', { class: 'f', hidden: '' }, [h('div', { class: 'tip' + (f.bloquea ? ' alto' : ''), text: f.label })]);
+      var wav = h('div', { class: 'f', hidden: '' }, [h('div', { class: 'tip' + (f.bloquea ? ' alto' : ''), style: 'white-space:pre-line', text: f.label })]);
       var rav = { def: f, wrap: wav, input: h('textarea', { id: 'c_' + f.id, hidden: '' }) };
       wav.appendChild(rav.input); refs[f.id] = rav;
       return wav;
@@ -764,6 +764,7 @@ function arranca() {
         var r = refs[f.id], v = st.vis[f.id];
         r.wrap.hidden = !v || r.def.type === 'oculto';
         if (v && r.numEl) { fn++; r.numEl.textContent = sn + '.' + fn + ' '; }
+        if (r.def.labelSi && r.numEl) r.numEl.nextSibling.nodeValue = (cumple(r.def.labelSi, st.a) ? r.def.labelSi.label : r.def.label) + (r.def.req ? ' ' : '');
         if (r.radios) {
           r.radios.forEach(function (i) { i.parentNode.classList.toggle('on', i.checked); });
           if (r.exp) r.exp.hidden = st.a[f.id] !== 'Sí';
