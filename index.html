@@ -576,7 +576,7 @@ function arranca() {
     } else if (f.type === 'date') {
       // Tres listas (día / mes / año) en lugar del selector nativo de fecha: en algunos celulares
       // el selector nativo dejaba abiertos menús fantasma y bloqueaba los campos de texto.
-      var fut = /llegada|salida|vencimiento/i.test(f.id), hoy = new Date(), y0 = hoy.getFullYear();
+      var fut = f.futuro || /llegada|salida|vencimiento/i.test(f.id), hoy = new Date(), y0 = hoy.getFullYear();
       var meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
       var op = function (v, t) { return h('option', { value: v, text: t }); };
       var sd = h('select', { 'aria-label': 'Día' }, [op('', 'Día')]), sm = h('select', { 'aria-label': 'Mes' }, [op('', 'Mes')]), sa = h('select', { 'aria-label': 'Año' }, [op('', 'Año')]);
