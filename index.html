@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Trámite Fácil México</title>
-<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root { --navy:#103050; --steel:#5080a0; --green:#80c040; --bg:#f2f5f9; --line:#d5dde6; --err:#b3261e; }
   * { box-sizing:border-box; }
@@ -124,6 +124,40 @@
   .pick.on { border-color:var(--navy); background:#f2f5f9; }
   .pb { height:10px; background:var(--line); border-radius:6px; overflow:hidden; margin:12px 0 4px; }
   .pb i { display:block; height:100%; width:0; background:var(--green); transition:width .2s; }
+
+  /* REDISEÑO 2026-12 (solo estético) */
+  :root { --bg:#e9eef3; --line:#c9d4de; --gd:#3f7a14; }
+  body { font-family:"Source Sans 3",Roboto,Arial,sans-serif; font-size:17px; line-height:1.5; }
+  h1,h2,h3,button.send,.est-t,.est-n { font-family:"Bricolage Grotesque","Source Sans 3",sans-serif; letter-spacing:-.01em; }
+  header { background:transparent; padding:14px 14px 0; border:0; }
+  header .in { max-width:760px; background:var(--navy); border-radius:12px; padding:20px 18px; position:relative; overflow:hidden; }
+  header .in:after { content:""; position:absolute; right:0; top:0; bottom:0; width:10px; background:repeating-linear-gradient(var(--green) 0 8px, transparent 8px 14px); opacity:.9; }
+  header .logo { width:72px; background:#fff; border-radius:10px; padding:4px; filter:none; }
+  header h1 { font-size:26px; line-height:1.1; }
+  .chip { background:transparent; color:var(--green); padding:0; font-size:15px; border-radius:0; }
+  .intro { border-left:0; border-top:0; background:transparent; padding:2px 2px; font-size:16px; max-width:62ch; }
+  #cargando.intro { background:#fff; padding:14px; border-radius:10px; }
+  .card { border-radius:12px; border-top:6px solid var(--navy); box-shadow:none; padding:22px 18px 8px; }
+  .card h2 { font-size:23px; border-bottom:0; padding-bottom:0; }
+  .card .ayuda { color:#3d5f7c; font-size:15px; }
+  label.l { font-weight:600; }
+  .help, .card .ayuda { color:#3d5f7c; }
+  input[type=text], input[type=email], input[type=tel], input[type=date], select, textarea { background:#f3f6f9; border:0; border-bottom:3px solid var(--line); border-radius:6px 6px 0 0; padding:12px; }
+  input:focus, select:focus, textarea:focus { outline:0; background:#fff; border-bottom-color:var(--gd); box-shadow:0 3px 0 0 var(--green); }
+  .f.bad input[type=text], .f.bad input[type=email], .f.bad input[type=tel], .f.bad input[type=date], .f.bad select, .f.bad textarea { border-bottom-color:var(--err); }
+  .yn { gap:0; border:2px solid var(--navy); border-radius:10px; overflow:hidden; }
+  .yn label { border:0; border-radius:0; font-weight:600; padding:12px; }
+  .yn label+label { border-left:2px solid var(--navy); }
+  .f.bad .yn { border-color:var(--err); } .f.bad .yn label { border-color:var(--err); }
+  .tip { border-radius:0 8px 8px 0; background:#eef6e4; }
+  .tip.alto { border-radius:0 8px 8px 0; }
+  .file { background:#f3f6f9; }
+  .est { border-radius:12px; border:0; }
+  .est-l li:before { width:3px; } .est-p { width:26px; height:26px; }
+  .bar { padding:12px 14px; box-shadow:none; }
+  .prog .t { font-size:14px; color:#3d5f7c; } .prog .b { height:10px; }
+  button.send { font-size:17px; box-shadow:0 3px 0 var(--gd); }
+  @media (prefers-reduced-motion:reduce){ * { transition:none !important; } }
 </style>
 </head>
 <body>
