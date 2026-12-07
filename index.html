@@ -432,13 +432,17 @@ function arranca() {
       var list = h('ul', { class: 'fl' });
       var btn = h('button', { class: 'add', type: 'button', text: f.multiple ? 'Elegir archivo(s) o tomar foto' : 'Elegir archivo o tomar foto' });
       btn.addEventListener('click', function () { inp.click(); });
+      var aviso = h('p', { class: 'help', style: 'color:var(--err);display:none' });
       inp.addEventListener('change', function () {
-        var fs = Array.prototype.slice.call(inp.files);
-        if (!f.multiple) r.files = [];
+        var fs = Array.prototype.slice.call(inp.files), malos = [];
+        // revisión al elegir (no hasta enviar): vacío, formato que no sirve o demasiado pesado
+        fs = fs.filter(function (x) { var m = revisaArchivo(x); if (m) malos.push(m); return !m; });
+        aviso.textContent = malos.join(' '); aviso.style.display = malos.length ? 'block' : 'none';
+        if (!f.multiple && fs.length) r.files = [];
         r.files = r.files.concat(fs); inp.value = ''; paintFiles(r, list); sync();
       });
       r.list = list;
-      wrap.appendChild(h('div', { class: 'file' }, [btn, inp, list]));
+      wrap.appendChild(h('div', { class: 'file' }, [btn, inp, list, aviso]));
     } else if (f.type === 'mesanio') {
       // mes y año en dos listas; el campo guarda "AAAA-MM"
       var mesesM = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -840,6 +844,16 @@ function arranca() {
   function reportaFallo(etapa, e) {
     try { new Image().src = API + '?cerr=' + encodeURIComponent(String(etapa) + ': ' + String((e && (e.crudo || e.message)) || e).slice(0, 120) + ' | ' + String(navigator.userAgent).slice(0, 90) + ' | ' + (navigator.onLine ? 'online' : 'offline')); } catch (x) {}
   }
+  // Revisión previa de un archivo elegido: devuelve el motivo si no se puede subir, o ''. Las fotos se reducen solas, así que pueden ser grandes.
+  var EXT_OK = /\.(jpe?g|png|webp|heic|heif|bmp|gif|tiff?|pdf|docx?|odt|rtf|txt|xlsx?)$/i;
+  function revisaArchivo(file) {
+    var n = '«' + file.name + '»', esImg = /^image\//i.test(file.type) || /\.(jpe?g|png|webp|heic|heif|bmp|gif|tiff?)$/i.test(file.name);
+    if (!file.size) return n + ' llegó vacío (en iPhone pasa si la foto está en iCloud: ábrela en tu galería para que se descargue y vuelve a elegirla).';
+    if (!EXT_OK.test(file.name) && !/^image\/|^application\/pdf$/i.test(file.type)) return n + ' no es un formato que podamos recibir (usa foto, PDF o Word).';
+    if (esImg && file.size > 40 * 1048576) return n + ' pesa demasiado (' + Math.round(file.size / 1048576) + ' MB). Toma la foto de nuevo o elige una más ligera.';
+    if (!esImg && file.size > 9 * 1048576) return n + ' pesa ' + Math.round(file.size / 1048576) + ' MB; el máximo es 9 MB. Comprímelo o mándalo como foto.';
+    return '';
+  }
   function aBase64(blob) {
     return new Promise(function (ok, ko) {
       var fr = new FileReader();
@@ -848,23 +862,35 @@ function arranca() {
       fr.readAsDataURL(blob);
     });
   }
+  // Reduce una foto a 2200 px (JPEG). Safari antiguo no tiene createImageBitmap: se usa <img>, que también respeta la orientación de la foto.
+  function cargaImagen(file) {
+    if (window.createImageBitmap) return createImageBitmap(file).then(function (bmp) { return { img: bmp, w: bmp.width, h: bmp.height, libera: function () { try { bmp.close(); } catch (e) {} } }; });
+    return new Promise(function (ok, ko) {
+      var u = (window.URL || window.webkitURL).createObjectURL(file), im = new Image();
+      im.onload = function () { ok({ img: im, w: im.naturalWidth, h: im.naturalHeight, libera: function () { (window.URL || window.webkitURL).revokeObjectURL(u); } }); };
+      im.onerror = function () { (window.URL || window.webkitURL).revokeObjectURL(u); ko(new Error('imagen')); };
+      im.src = u;
+    });
+  }
   function prepara(file) {
     var esImg = /^image\/(jpeg|png|webp|heic|heif|bmp)/i.test(file.type);
-    if (esImg && window.createImageBitmap) {
-      return createImageBitmap(file).then(function (bmp) {
-        var k = Math.min(1, 2200 / Math.max(bmp.width, bmp.height));
-        var c = DOM.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    if (esImg) {
+      return cargaImagen(file).then(function (im) {
+        var k = Math.min(1, 2200 / Math.max(im.w, im.h));
+        var c = DOM.createElement('canvas'); c.width = Math.max(1, Math.round(im.w * k)); c.height = Math.max(1, Math.round(im.h * k));
+        c.getContext('2d').drawImage(im.img, 0, 0, c.width, c.height);
+        im.libera();
         function toBlob(q) { return new Promise(function (ok) { c.toBlob(ok, 'image/jpeg', q); }); }
         return toBlob(0.88).then(function (b) {
-          return b.size > 2.5 * 1048576 ? toBlob(0.7) : b;
+          if (!b) throw new Error('canvas');   // Safari sin memoria: se manda tal cual
+          return b.size > 2.5 * 1048576 ? toBlob(0.7).then(function (b2) { return b2 || b; }) : b;
         }).then(function (b) { return { blob: b, name: file.name.replace(/\.\w+$/, '') + '.jpg', mime: 'image/jpeg' }; });
       }).catch(function () { return crudo(file); });
     }
     return Promise.resolve(crudo(file));
   }
   function crudo(file) {
-    if (file.size > 9 * 1048576) throw new Error('"' + file.name + '" pesa más de 9 MB. Toma una foto más ligera o comprímelo.');
+    if (file.size > 9 * 1048576) throw new Error('«' + file.name + '» pesa más de 9 MB. Toma una foto más ligera o comprímelo.');
     return { blob: file, name: file.name, mime: file.type || 'application/octet-stream' };
   }
 
@@ -1042,8 +1068,7 @@ function arranca() {
     });
   }
 
-  // Sube los archivos de a 3 a la vez para tardar menos; los archivos de un mismo documento (p. ej. varias hojas del pasaporte)
-  // van uno tras otro, para que sus nombres (Pasaporte, Pasaporte (2)…) no se encimen.
+  // Sube los archivos de uno en uno (un archivo por llamada); así los nombres (Pasaporte, Pasaporte (2)…) tampoco se encimen.
   function subeTodo(envios, alTerminarUno) {
     var grupos = {};
     envios.forEach(function (e) { (grupos[e.id] = grupos[e.id] || []).push(e); });
@@ -1053,7 +1078,7 @@ function arranca() {
       function lanza() {
         if (fallo) return;
         if (!colas.length || (siguiente >= colas.length && activos === 0)) { ok(); return; }
-        while (!fallo && activos < 2 && siguiente < colas.length) {
+        while (!fallo && activos < 1 && siguiente < colas.length) {   // un archivo a la vez: cargas más pequeñas y Safari no se queda sin memoria
           activos++;
           colas[siguiente++].reduce(function (p, e) {
             return p.then(function () {
@@ -1064,7 +1089,12 @@ function arranca() {
                 return run('subir', DATA.token, e.id, e.label, pf.name, pf.mime, b64, e.idSub).catch(function () {
                   return run('subir', DATA.token, e.id, e.label, pf.name, pf.mime, b64, e.idSub); // otra ronda de reintentos
                 });
-              }); }).then(function () { yaSubidos.push(e.file); if (alTerminarUno) alTerminarUno(); });
+              }); }).then(function () { yaSubidos.push(e.file); if (alTerminarUno) alTerminarUno(); }, function (err) {
+                // mensaje claro por archivo: cuál falló y qué hacer; lo ya subido no se repite al reintentar
+                var m = String((err && err.message) || err);
+                if (/leer el archivo/i.test(m)) m = 'el teléfono no dejó leerlo (si la foto está en iCloud, ábrela en tu galería para que se descargue); vuelve a elegirlo y envía de nuevo.';
+                var ne = new Error('No se pudo subir «' + e.file.name + '» (' + e.label + '): ' + m); ne.ocupado = err && err.ocupado; ne.red = err && err.red; ne.crudo = err && err.crudo; throw ne;
+              });
             });
           }, Promise.resolve()).then(function () { activos--; lanza(); }, function (err) { fallo = true; ko(err); });
         }
