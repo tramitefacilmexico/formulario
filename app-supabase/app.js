@@ -1,5 +1,5 @@
 // Versión de la página: igual que VERSION en sw.js (se muestra en Ajustes → Conexión).
-const VERSION_APP = 'tfm-app-67';
+const VERSION_APP = 'tfms-app-1';
 // Prototipo TFM, etapa 0: CRM y cotizador. Pantallas; los datos van por Datos (datos.js).
 
 // Las mismas etapas del CRM de Odoo; «Perdido» allá es una marca aparte, aquí es una etapa más.
@@ -326,7 +326,7 @@ function cuandoLibre(fn) {
   document.addEventListener('focusout', otra);
 }
 // Llegó la copia nueva de «todo» (se pidió detrás): las listas que salen de ella se repintan solas.
-window.addEventListener('tfm-datos', () => {
+window.addEventListener('tfms-datos', () => {
   const ruta = (location.hash.slice(1) || 'inicio').split('/')[0];
   if (!['inicio', 'prospectos', 'cotizaciones', 'casos', 'precios'].includes(ruta)) return;
   const n = vistaN; cuandoLibre(() => { if (n === vistaN) render(); });
@@ -448,7 +448,7 @@ async function vistaInicio(_, ajustes) {
 }
 
 // ---------- Prospectos (CRM) ----------
-const ui = { crmVista: localStorage.getItem('tfm-ui-crm') || 'lista', crmEstado: 'Activos', crmTexto: '', cotEstado: 'Abiertas', cotTexto: '', precioTexto: '' };
+const ui = { crmVista: localStorage.getItem('tfms-ui-crm') || 'lista', crmEstado: 'Activos', crmTexto: '', cotEstado: 'Abiertas', cotTexto: '', precioTexto: '' };
 const normal = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 async function vistaProspectos() {
@@ -537,7 +537,7 @@ async function vistaProspectos() {
   $('#del-chatbot').addEventListener('click', capturarChatbot);
   $('#buscar').addEventListener('input', (e) => { ui.crmTexto = e.target.value; pinta(); });
   $$('#filtro-estado button').forEach((b) => b.addEventListener('click', () => { ui.crmEstado = b.dataset.e; pinta(); }));
-  $$('#cambiar-vista button').forEach((b) => b.addEventListener('click', () => { ui.crmVista = b.dataset.v; localStorage.setItem('tfm-ui-crm', ui.crmVista); pinta(); }));
+  $$('#cambiar-vista button').forEach((b) => b.addEventListener('click', () => { ui.crmVista = b.dataset.v; localStorage.setItem('tfms-ui-crm', ui.crmVista); pinta(); }));
   pinta();
 }
 
@@ -1463,7 +1463,7 @@ function vistaSinConexion(e) {
   $('#ir-local').addEventListener('click', () => { Conexion.fijar('local'); location.reload(); });
 }
 
-window.addEventListener('tfm-sesion', () => { toast('Tu sesión terminó; vuelve a entrar.', 'error'); vistaAcceso(); });
+window.addEventListener('tfms-sesion', () => { toast('Tu sesión terminó; vuelve a entrar.', 'error'); vistaAcceso(); });
 window.addEventListener('unhandledrejection', (e) => { e.preventDefault(); toast(e.reason?.message || 'Algo salió mal', 'error'); });
 
 // ---------- Paleta de búsqueda (Ctrl K) ----------
@@ -1511,10 +1511,10 @@ function aplicarTema(t) {
 aplicarTema(document.documentElement.dataset.tema === 'oscuro' ? 'oscuro' : 'claro');
 $('#cambiar-tema').addEventListener('click', () => {
   const t = document.documentElement.dataset.tema === 'oscuro' ? 'claro' : 'oscuro';
-  try { localStorage.setItem('tfm-tema', t); } catch {}
+  try { localStorage.setItem('tfms-tema', t); } catch {}
   aplicarTema(t);
 });
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => { let t = null; try { t = localStorage.getItem('tfm-tema'); } catch {} if (!t) aplicarTema(e.matches ? 'oscuro' : 'claro'); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => { let t = null; try { t = localStorage.getItem('tfms-tema'); } catch {} if (!t) aplicarTema(e.matches ? 'oscuro' : 'claro'); });
 $('#paleta').addEventListener('click', (e) => { if (e.target.id === 'paleta') cerrarPaleta(); const li = e.target.closest('.paleta-item'); if (li) irPaleta(+li.dataset.k); });
 $('#paleta-input').addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') { paleta.sel = Math.min(paleta.sel + 1, paleta.items.length - 1); paleta.pinta(); e.preventDefault(); }
