@@ -292,6 +292,13 @@ async function pintarMarco(seccion, ajustes) {
 const ROLES_TFM = ['Rox', 'Lisette', 'Amelia', 'Iván'];
 const NOMBRE_ROL = { Rox: 'Roxana', Lisette: 'Lisette', Amelia: 'Amelia', 'Iván': 'Iván' };
 const esAdmin = (rol) => rol === 'Rox' || rol === 'Iván';
+// Aviso en el inicio (solo Roxana e Iván, solo cuando la app corre en Supabase): el respaldo diario falló o lleva más de 36 horas sin hacerse.
+function avisoRespaldo(aj) {
+  if (!aj || !esAdmin(aj.rol) || !aj.ultimoRespaldo) return '';
+  const r = aj.ultimoRespaldo, edad = (Date.now() - new Date(r.cuando || 0).getTime()) / 36e5;
+  if (r.ok !== false && edad <= 36) return '';
+  return `<section class="tarjeta" style="border:2px solid #c0392b;margin-bottom:12px"><div class="tarjeta-cab"><h2>⚠️ El respaldo diario no se hizo</h2></div><p style="padding:0 16px 14px">${r.ok === false ? 'Falló: ' + h(String(r.error || '').slice(0, 160)) : 'El último respaldo fue hace ' + Math.round(edad) + ' horas.'} Avisa a quien administra la app.</p></section>`;
+}
 
 // ---------- Rutas ----------
 const rutas = {
@@ -353,6 +360,7 @@ async function vistaInicio(_, ajustes) {
   const total = personas.length || 1;
 
   main().innerHTML = `
+    ${avisoRespaldo(ajustes)}
     <div class="pagina-cab">
       <div><h1>${saludo}</h1><p>${new Date().toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })} · ${pendientes.length ? `tienes <b>${pendientes.length}</b> seguimiento${pendientes.length > 1 ? 's' : ''} pendiente${pendientes.length > 1 ? 's' : ''}` : 'todo al día'}</p></div>
       <div class="acciones"><button class="boton" id="del-chatbot">${ic('chat')} Del chatbot</button><a class="boton" href="#persona/nuevo">${ic('mas')} Nuevo prospecto</a></div>
