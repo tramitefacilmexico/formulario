@@ -1,0 +1,1308 @@
+// Fase 1 de «traer Operación a la app»: Links y Trámites.
+// No copia la lógica de Operación: llama a sus mismas funciones (opCrear, opEnlaces, opTramites…) con un permiso firmado
+// (Datos.operacion). Así los permisos por rol, los mensajes, las carpetas de Drive y la hoja son exactamente los de Operación.
+
+MENU.splice(MENU.findIndex((m) => m[0] === 'casos') + 1, 0, ['links', 'Links', 'enviar'], ['tramites', 'Trámites', 'lista']);
+const uiOp = { linkTexto: '', linkEstado: 'Todos', tramQ: '', tramPais: '', tramEstatus: '', tramPagina: 1, linkPagina: 1, tramitesLink: null };
+const ESTATUS_OP = ['Nuevo', 'Falta información', 'En revisión', 'Listo para capturar', 'En captura', 'Pago y cita', 'Cita agendada', 'Envío de documentos', 'En espera del gobierno', 'Aprobado', 'Por entregar', 'Terminado', 'Negada', 'Cancelada'];
+
+async function copiarTexto(texto, aviso = 'Copiado') {
+  try { await navigator.clipboard.writeText(texto); toast(aviso); } catch { toast('No se pudo copiar; selecciónalo a mano.', 'error'); }
+}
+// Link alterno del formulario (Cloudflare): para quien no puede abrir github.io. Mismos datos (?t= / ?o=&k=), otro dominio.
+const DOMINIO_ALTERNO = 'https://formulario.github-settling226.workers.dev/';
+const aAlterno = (t) => String(t || '').replace(/https:\/\/tramitefacilmexico\.github\.io\/formulario\//g, DOMINIO_ALTERNO);
+const copiarAlterno = (t, aviso = 'Link alterno copiado') => copiarTexto(aAlterno(t), aviso);
+/** Descarga una tabla como CSV (abre bien en Excel: BOM y comas). */
+function descargarCSV(nombre, filas) {
+  const csv = '\ufeff' + filas.map((f) => f.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = nombre + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function errorOp(e) { toast(e.message || String(e), 'error'); }
+/** Diálogo con un campo (texto o lista). Devuelve el valor o null. */
+function pedirValor({ titulo, texto = '', etiqueta, valor = '', opciones = null, boton = 'Guardar' }) {
+  return abrirDialogo(`
+    <form id="dlg-f"><div class="dialogo-cab"><h2>${h(titulo)}</h2>${texto ? `<p>${h(texto)}</p>` : ''}</div>
+    <div class="dialogo-cuerpo" style="padding:0 1.2rem"><label class="campo"><span>${h(etiqueta)}</span>${opciones
+      ? `<select name="v" required><option value="">Elige…</option>${opciones.map((o) => `<option value="${h(o.v)}">${h(o.t)}</option>`).join('')}</select>`
+      : `<input name="v" required value="${h(valor)}">`}</label></div>
+    <div class="dialogo-pie"><button type="button" class="boton fantasma" data-cerrar>Cancelar</button><button class="boton primario">${h(boton)}</button></div></form>`,
+  (d, cerrar) => { const f = $('#dlg-f', d); f.v.focus(); f.addEventListener('submit', (e) => { e.preventDefault(); cerrar(f.v.value.trim()); }); });
+}
+/**
+ * Lectura de Operación «mostrar lo guardado y actualizar detrás»: si este aparato ya tiene una copia, pinta con ella al momento
+ * y pide la nueva; si cambió, vuelve a pintar (cuando nadie esté escribiendo y si sigue en la misma pantalla).
+ * Sin copia, espera la respuesta como antes. Devuelve la primera versión pintada.
+ */
+const VENTANA_FRESCA_OP = 20000;   // una copia de menos de 20 s se usa tal cual: cambiar de pestaña no vuelve a llamar a Google
+const AVISO_COPIA_VIEJA_OP = 600000; // solo si falla la renovación y la copia que se ve tiene más de 10 min se avisa (Google a veces tarda ~1 min en despertar; la precarga renueva cada 4 min)
+async function leerOp(fn, args, pintar) {
+  await null; // primero termina la pantalla que la llamó (sus variables ya existen cuando se pinta)
+  const n = vistaN, gen = Datos.generacionOp, g = Datos.operacionGuardada ? Datos.operacionGuardada(fn, ...args) : undefined;
+  // Copia reciente (los cambios hechos aquí ya borran la copia afectada): se pinta y no se pide nada.
+  if (g && g.edad < VENTANA_FRESCA_OP) { if (n === vistaN) await pintar(g.data, true); return g.data; }
+  const pide = () => (g && Datos.operacionDetras ? Datos.operacionDetras(fn, ...args) : Datos.operacion(fn, ...args)); // con lo guardado ya en pantalla, se renueva sin línea verde
+  const fresco = pide();
+  if (!g) { const d = await fresco; if (n === vistaN) await pintar(d, false); return d; }
+  if (n === vistaN) await pintar(g.data, true);
+  // Si Google no contesta, se reintenta una vez en silencio; la pantalla ya muestra la última copia, así que un fallo breve no se avisa.
+  const reintento = fresco.catch((e) => {
+    if (e.codigo === 'sesion' || n !== vistaN) throw e;
+    return new Promise((ok) => setTimeout(ok, 2500)).then(() => (n === vistaN ? pide() : Promise.reject(e)))
+      .catch((e2) => (e2.codigo === 'sesion' || n !== vistaN ? Promise.reject(e2) : new Promise((ok) => setTimeout(ok, 10000)).then(() => (n === vistaN ? pide() : Promise.reject(e2)))));
+  });
+  reintento.then((d) => {
+    const sigue = () => n === vistaN && gen === Datos.generacionOp;
+    if (!sigue() || JSON.stringify(d) === JSON.stringify(g.data)) return;
+    cuandoLibre(() => { if (sigue()) pintar(d, false); });
+  }).catch((e) => {
+    if (n !== vistaN || e.codigo === 'sesion') return;   // ya cambió de pestaña: una respuesta vieja nunca dispara avisos
+    if (g.edad > AVISO_COPIA_VIEJA_OP) toast('Google sigue sin responder; ves la última copia guardada (de hace ' + Math.round(g.edad / 60000) + ' min). Se reintenta sola.', 'error');
+  });
+  return g.data;
+}
+// Lo que se precarga detrás al abrir la app (los mismos datos con que abre cada pantalla), para que se vean al momento.
+// Lotes a la vez: lo rápido llega antes; Trámites (la más lenta) va aparte.
+function precargasOp(rol) {
+  const rapido = [['opLogin'], ['opEnlaces'], ['opSeguimiento'], ['opPorRevisar'], ['opClientes', ''], ['opPanel', 'panelCasos', []]];
+  const lento = [['opTramites', { q: '', pais: '', estatus: '', pagina: 1 }]];
+  if (esAdmin(rol)) lento.push(['opCarpetasPendientes', { q: '', ver: 'pendientes', pagina: 1 }], ['opAusencias'], ['opCorte'], ['opResumen'], ['opTarifas'], ['opPaginaVieja']);
+  // Trámites (la más lenta) va sola: lo demás no espera a que termine.
+  return esAdmin(rol) ? [rapido, lento.slice(1), lento.slice(0, 1)] : [rapido, lento];
+}
+async function precargarOp() {
+  if (Datos.modo !== 'google' || !Datos.conectado || !Datos.precargar) return;
+  try { const a = await Datos.ajustes(); await Promise.all(precargasOp(a.rol).map((l) => Datos.precargar(l))); } catch (e) { /* solo es para ganar tiempo */ }
+}
+window.addEventListener('load', () => setTimeout(precargarOp, 150));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') precargarOp(); }); // al volver a la app, lo guardado se renueva (lo reciente de <30 s no se pide)
+let precargaTrasCambio = 0; // después de guardar algo, lo demás se vuelve a precargar detrás (sin estorbar a la pantalla)
+window.addEventListener('tfm-op-cambio', () => { clearTimeout(precargaTrasCambio); precargaTrasCambio = setTimeout(precargarOp, 600); });
+setInterval(() => { if (document.visibilityState === 'visible') precargarOp(); }, 240000); // cada 4 min mientras la app esté a la vista
+
+/** Confirmación con lista de lo que va a pasar (texto con saltos de línea). */
+function confirmarLista({ titulo, lineas = [], nota = '', boton = 'Aceptar', peligro = false }) {
+  return abrirDialogo(`
+    <div class="dialogo-cab"><h2>${h(titulo)}</h2></div>
+    <div class="dialogo-cuerpo" style="padding:0 1.2rem">${lineas.length ? `<ul class="chico" style="margin:0 0 .6rem;padding-left:1.1rem">${lineas.map((l) => `<li>${h(l)}</li>`).join('')}</ul>` : ''}${nota ? `<p class="chico" style="white-space:pre-wrap;margin:0">${h(nota)}</p>` : ''}</div>
+    <div class="dialogo-pie"><button class="boton fantasma" data-cerrar>Cancelar</button><button class="boton ${peligro ? 'peligro lleno' : 'primario'}" id="dlg-ok">${h(boton)}</button></div>`,
+  (d, cerrar) => { const b = $('#dlg-ok', d); b.focus(); b.addEventListener('click', () => cerrar(true)); }).then(Boolean);
+}
+/** Patrón de Operación: primero pregunta (vista previa con «texto»), luego hace. */
+async function conVistaPrevia(fn, args, titulo, boton, peligro) {
+  const pre = await Datos.operacion(fn, ...args, false);
+  if (pre && pre.preview) {
+    if (!(await confirmarLista({ titulo, nota: pre.texto || '', boton, peligro }))) return null;
+    return Datos.operacion(fn, ...args, true);
+  }
+  return pre;
+}
+function mostrarMensajes(titulo, msgs) {
+  return abrirDialogo(`
+    <div class="dialogo-cab"><h2>${h(titulo)}</h2></div>
+    <div class="dialogo-cuerpo pila" style="padding:0 1.2rem;gap:.5rem">${msgs.map((p, i) => `<div class="tarjeta" style="padding:.7rem .9rem"><b>${h(p.nombre || '')}</b><p class="chico" style="white-space:pre-wrap;margin:.3rem 0">${h(p.msg || p.link || '')}</p>
+      <button class="boton chico" data-m="${i}">${ic('copiar')} Copiar</button></div>`).join('')}</div>
+    <div class="dialogo-pie"><button class="boton primario" data-cerrar>Listo</button></div>`,
+  (d) => $$('[data-m]', d).forEach((b) => b.addEventListener('click', () => copiarTexto(msgs[b.dataset.m].msg || msgs[b.dataset.m].link, 'Copiado'))));
+}
+/** La ficha de una persona por su nombre: sirve aunque todavía no haya enviado su formulario. */
+const hrefPersona = (nombre) => '#ficha/n:' + encodeURIComponent(String(nombre || '').trim());
+/** Guarda estatus, ID / correo o notas de una persona en Trámites. Si alguien más lo cambió, no lo pisa y avisa. */
+async function guardaTramite(persona, campo, valor) {
+  const res = await Datos.operacion('opTramitesGuardaLote', [{ id: 'app' + Date.now(), campo, valor, persona }]);
+  const x = (res.resultados || [])[0] || {};
+  if (x.error) throw new Error(x.error);
+  if (x.conflicto) { const e = new Error(`${x.quien || 'Alguien más'} ya lo había cambiado${x.actual ? ` a «${x.actual}»` : ''}. No se guardó.`); e.actual = x.actual || ''; throw e; }
+}
+/** Grupo visible y consistente en todas las pantallas: «👥 Grupo M1234», con el mismo color para el mismo grupo. */
+const chipGrupo = (cod) => { if (!cod) return ''; const c = String(cod); let n = 0; for (let i = 0; i < c.length; i++) n = (n * 31 + c.charCodeAt(i)) % 360; return `<span class="chip-grupo" style="--gh:${n}" title="Grupo ${h(c)}: las personas con este código van juntas">👥 ${/^[MS]\d{3,8}$/i.test(c) ? 'Grupo ' : ''}${h(c)}</span>`; };
+/** Las personas del mismo grupo quedan una junto a otra (donde aparece la primera). */
+const juntaPorGrupo = (lista) => { const vistos = new Set(), sal = []; lista.forEach((x) => { if (!x.grupo) { sal.push(x); return; } if (vistos.has(x.grupo)) return; vistos.add(x.grupo); lista.filter((y) => y.grupo === x.grupo).forEach((y) => sal.push(y)); }); return sal; };
+const pildoraEstadoLink = (e) => `<span class="pildora ${e === 'Activo' ? 'mio' : e === 'Cancelado' || e === 'Vencido' ? 'rojo' : ''}">${h(e)}</span>`;
+
+// ---------- Links ----------
+async function vistaLinks(_, ajustes) {
+  titulo(['Links']);
+  main().innerHTML = `
+    <div class="pagina-cab"><div><h1>Links</h1><p>Los mismos links de Operación: se crean con su carpeta en Drive y su fila en Trámites.</p></div></div>
+    <div class="pila" style="margin-bottom:1.2rem">
+      <section class="tarjeta">
+        <div class="tarjeta-cab"><h2>Crear links</h2><button type="button" class="boton chico" id="sin-form" title="Para quien no va a llenar un formulario: solo su fila en Trámites y su carpeta en Drive">${ic('mas')} Sin formulario</button></div>
+        <form class="tarjeta-cuerpo pila" id="f-crear" style="gap:.7rem">
+          <div class="rejilla crear-links">
+            <label class="campo"><span>Trámite</span><select name="tramite" required><option value="">Cargando…</option></select></label>
+            <label class="campo"><span>Nombres (uno por renglón, como en el pasaporte)</span><textarea name="nombres" rows="3" required placeholder="Ana López Pérez&#10;Luis López Pérez"></textarea></label>
+          </div>
+          <div class="acciones"><button class="boton primario" id="crear">${ic('mas')} Crear</button></div>
+          <div id="creados"></div>
+        </form>
+      </section>
+      <section class="tarjeta">
+        <div class="tarjeta-cab"><h2>Links creados</h2><span class="sub">Los últimos 150 (el servidor limita)${esAdmin(ajustes.rol) ? ` · <a href="#" id="l-exporta">Exportar</a>` : ''}</span></div>
+        <div class="tarjeta-cuerpo pila" style="gap:.6rem">
+          <div class="herramientas" style="margin:0">
+            <div class="campo-busqueda">${ic('buscar')}<input id="l-buscar" type="search" placeholder="Nombre o país" value="${h(uiOp.linkTexto)}"></div>
+            <div class="segmentos" id="l-estado">${['Todos', 'Activos', 'Usados'].map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div>
+          </div>
+          <div id="lista-links"><div class="vacio">Cargando links de Operación…</div></div>
+        </div>
+      </section>
+    </div>`;
+
+  // Trámites que se pueden crear (los mismos de Operación)
+  leerOp('opLogin', [], (r) => {
+    tramitesCrear = r.tramites || []; loginOp = r;
+    const sel = $('#f-crear select'); if (!sel) return; const v = sel.value;
+    sel.innerHTML = '<option value="">Elige…</option>' + tramitesCrear.map((t) => `<option>${h(t)}</option>`).join('');
+    if (v) sel.value = v;
+  }).catch(errorOp);
+
+  let links = [];
+  const admin = esAdmin(ajustes.rol);
+  const marcados = new Set();
+  let tramitesCrear = [], loginOp = null;
+  $('#sin-form').addEventListener('click', async () => { try { loginOp = loginOp || await Datos.operacion('opLogin'); agregarSinFormulario(loginOp); } catch (e) { errorOp(e); } });
+  /** Acciones de un link (las mismas de Operación; el servidor de Operación vuelve a revisar el rol). */
+  const masAcciones = async (l) => {
+    const acc = [['nombre', 'Corregir el nombre']];
+    if (admin && l.estado !== 'Usado') acc.push(['tramite', 'Cambiar de trámite']);
+    if (l.avance && (l.avance.destinos || []).length) acc.push(['avance', `Pasar el avance de ${l.avance.nombre} a su link`]);
+    if (admin) (l.dup || []).filter((o) => !o.usado).forEach((o) => acc.push(['unifica:' + o.t, `Quedarme con este link y quitar el …${o.ult}`]));
+    if (admin) acc.push(['borrar', 'Borrar a la persona (link, respuestas, carpeta y Trámites)']);
+    const que = await pedirValor({ titulo: l.nombre || 'Link', texto: `${l.pais} · termina en …${l.token.slice(-4)}`, etiqueta: '¿Qué quieres hacer?', opciones: acc.map(([v, t]) => ({ v, t })), boton: 'Seguir' });
+    if (!que) return;
+    try {
+      let r = null;
+      if (que === 'nombre') {
+        const nuevo = await pedirValor({ titulo: 'Corregir el nombre', texto: 'Como aparece en el pasaporte.', etiqueta: 'Nombre completo', valor: l.nombre });
+        if (!nuevo) return;
+        r = await Datos.operacion('opCambiaNombre', l.token, nuevo);
+      } else if (que === 'tramite') {
+        const t = await pedirValor({ titulo: 'Cambiar de trámite', texto: 'Se crea un link nuevo del trámite correcto y se borra el equivocado.', etiqueta: 'Trámite correcto', opciones: tramitesCrear.map((x) => ({ v: x, t: x })), boton: 'Revisar' });
+        if (!t) return;
+        r = await conVistaPrevia('opCambiaTramite', [l.token, t], '¿Cambiar de trámite?', 'Cambiar', false);
+        if (r && r.personas) mostrarMensajes('Link nuevo', r.personas);
+      } else if (que === 'avance') {
+        const d = l.avance.destinos;
+        const destino = d.length === 1 ? d[0].t : await pedirValor({ titulo: 'Pasar el avance', etiqueta: 'A qué link', opciones: d.map((x) => ({ v: x.t, t: `${x.nombre} · …${x.ult}` })), boton: 'Revisar' });
+        if (!destino) return;
+        r = await conVistaPrevia('opAvanceMueve', [l.token, destino], '¿Pasar el avance?', 'Pasar', false);
+      } else if (que.startsWith('unifica:')) {
+        r = await conVistaPrevia('opUnificaLinks', [l.token, que.slice(8)], '¿Unificar los links?', 'Unificar', true);
+      } else if (que === 'borrar') {
+        const p = await Datos.operacion('opBorraPersona', l.token, false);
+        const lineas = ['su link, sus respuestas del formulario y su borrador',
+          p.carpeta ? `su carpeta de Drive con ${p.archivos} archivo(s) (va a la papelera de Drive; se recupera durante 30 días)` : '(no tiene carpeta de Drive)'];
+        if (p.filaTramites) lineas.push('su fila en Trámites' + (p.tramitesConDatos ? ', CON sus pagos y notas' : ''));
+        if (p.avance) lineas.push(`un formulario A MEDIAS${p.avance.nombre ? ` (con datos de «${p.avance.nombre}»)` : ''}: se pierde lo que ya escribieron`);
+        if (p.casoPanel) lineas.push(`su caso del panel de China integral (${p.pedido}), con su historial y sus eventos del calendario`);
+        if (p.casosTableros && p.casosTableros.length) lineas.push(`sus casos: ${p.casosTableros.join(', ')}, con su historial`);
+        const nota = (p.panelCompartido ? `El caso del panel ${p.pedido} se queda porque otras personas del mismo pedido siguen en el sistema.\n` : '')
+          + (p.esPrueba ? '' : '⚠ NO parece una prueba: el nombre no empieza con «Prueba». Verifica que sea la persona correcta.\n') + 'Lo de las hojas NO se puede deshacer; solo la carpeta de Drive se recupera.';
+        if (!(await confirmarLista({ titulo: `Borrar definitivamente a ${p.nombre} (${p.pais}${p.pedido ? ', ' + p.pedido : ''})`, lineas, nota, boton: 'Borrar', peligro: true }))) return;
+        r = await Datos.operacion('opBorraPersona', l.token, true);
+        r.msg = `Borrado: ${r.nombre}${r.drive ? ' · carpeta a la papelera' : ''}${r.tramites ? ' · Trámites' : ''}${r.casos ? ` · ${r.casos} caso(s)` : ''}` + (r.fallos && r.fallos.length ? `. No se pudo: ${r.fallos.join('; ')}` : '');
+      }
+      if (!r) return;
+      if (r.ok === false) throw new Error(r.error || 'No se pudo.');
+      toast(r.msg || 'Listo'); await cargar();
+    } catch (e) { errorOp(e); }
+  };
+  const pinta = () => {
+    $$('#l-estado button').forEach((b) => b.classList.toggle('activo', b.dataset.e === uiOp.linkEstado));
+    const q = normal(uiOp.linkTexto);
+    const todas = links.filter((l) => q || uiOp.linkEstado === 'Todos' || (uiOp.linkEstado === 'Usados' ? l.estado === 'Usado' : l.estado === 'Activo')).filter((l) => !q || normal(`${l.nombre} ${l.pais} ${l.grupo}`).includes(q));
+    const POR = 25, paginas = Math.max(1, Math.ceil(todas.length / POR)); if (uiOp.linkPagina > paginas) uiOp.linkPagina = paginas;
+    const lista = juntaPorGrupo(todas).slice((uiOp.linkPagina - 1) * POR, uiOp.linkPagina * POR);
+    $('#lista-links').innerHTML = (admin ? `<div class="acciones" style="margin-bottom:.5rem"><button class="boton chico" id="juntar" disabled>${ic('personas')} Juntar en un grupo <small id="n-marcados"></small></button><span class="tenue chico">Marca 2 o más personas del mismo trámite.</span></div>` : '') +
+      (lista.length ? `<div class="tabla-envoltura"><table class="tabla-movil tabla-links"><thead><tr><th>Persona</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${lista.map((l, i) => `<tr>
+        <td>${admin && l.estado !== 'Cancelado' ? `<input type="checkbox" class="marca-link" data-t="${h(l.token)}" ${marcados.has(l.token) ? 'checked' : ''} style="width:auto;margin-right:.4rem">` : ''}${l.nombre ? `<a href="${h(hrefPersona(l.nombre))}"><b>${h(l.nombre)}</b></a>` : '<b>sin nombre</b>'}<br><small class="tenue">${h(l.pais)}${l.tipo && l.tipo !== 'Nuevo' ? ' · ' + h(l.tipo) : ''}${l.vence ? ' · vence ' + h(l.vence) : ''}</small>${l.grupo ? ' ' + chipGrupo(l.grupo) : ''}
+          ${l.dup && l.dup.length ? `<br><small class="pildora ambar">Tiene otro link del mismo trámite (…${h(l.dup.map((o) => o.ult).join(', …'))})</small>` : ''}${l.avance ? `<br><small class="pildora ambar">Avance de ${h(l.avance.nombre)}</small>` : ''}${l.aut ? `<br><small class="tenue">${h(l.aut)}</small>` : ''}</td>
+        <td>${pildoraEstadoLink(l.estado)}</td>
+        <td class="ancha"><div class="acciones" style="justify-content:flex-end">
+          <button class="boton chico" data-copiar="${i}" title="Copiar link">${ic('copiar')}</button>
+          <button class="boton chico fantasma" data-alt="${i}" title="Copiar link alterno (si el principal no le abre)">Alterno</button>
+          ${l.gl ? `<button class="boton chico" data-grupo="${i}" title="Copiar link del grupo">${ic('personas')}</button>` : ''}
+          ${l.estado === 'Activo' ? `<button class="boton chico" data-acc="cancelar" data-i="${i}">Cancelar</button>` : ''}
+          ${l.estado === 'Cancelado' ? `<button class="boton chico" data-acc="reactivar" data-i="${i}">Reactivar</button>` : ''}
+          ${l.borrable ? `<button class="boton chico peligro" data-acc="eliminar" data-i="${i}" title="Eliminar link">${ic('basura')}</button>` : ''}
+          <button class="boton chico fantasma" data-mas="${i}" title="Más acciones">Más</button>
+        </div></td></tr>`).join('')}</tbody></table></div>${paginas > 1 ? `<div class="acciones" style="padding:.8rem;justify-content:center"><button class="boton chico" id="l-ant" ${uiOp.linkPagina <= 1 ? 'disabled' : ''}>Anterior</button><span class="tenue chico">Página ${uiOp.linkPagina} de ${paginas} · ${todas.length} links</span><button class="boton chico" id="l-sig" ${uiOp.linkPagina >= paginas ? 'disabled' : ''}>Siguiente</button></div>` : ''}` : `<div class="vacio">${ic('check')}<div>${links.length ? 'Nada con este filtro.' : 'No hay links.'}</div></div>`);
+    const nMarcados = () => { const n = marcados.size; if ($('#juntar')) { $('#juntar').disabled = n < 2; $('#n-marcados').textContent = n ? `(${n})` : ''; } };
+    $$('#lista-links .marca-link').forEach((c) => c.addEventListener('change', () => { c.checked ? marcados.add(c.dataset.t) : marcados.delete(c.dataset.t); nMarcados(); }));
+    nMarcados();
+    $('#l-ant')?.addEventListener('click', () => { uiOp.linkPagina--; pinta(); });
+    $('#l-sig')?.addEventListener('click', () => { uiOp.linkPagina++; pinta(); });
+    $('#juntar')?.addEventListener('click', async (e) => {
+      const elegidos = links.filter((l) => marcados.has(l.token));
+      if (!(await confirmarLista({ titulo: `¿Juntar a ${elegidos.length} personas en un grupo?`, lineas: elegidos.map((l) => `${l.nombre} · ${l.pais}`), nota: 'Quedan con un link de grupo para ver la lista y llenar cada quien su formulario.', boton: 'Juntar' }))) return;
+      e.target.disabled = true;
+      try {
+        const r = await Datos.operacion('opJuntaGrupo', [...marcados]);
+        if (!r || r.ok === false) throw new Error((r && r.error) || 'No se pudo juntar.');
+        marcados.clear(); await cargar();
+        mostrarMensajes(`Grupo ${r.codigo} (${r.total} personas)`, [{ nombre: 'Mensaje del grupo', msg: r.msg || r.link }]);
+      } catch (err) { errorOp(err); e.target.disabled = false; }
+    });
+    $$('#lista-links [data-mas]').forEach((b) => b.addEventListener('click', () => masAcciones(lista[b.dataset.mas])));
+    $$('#lista-links [data-copiar]').forEach((b) => b.addEventListener('click', () => copiarTexto(lista[b.dataset.copiar].link, 'Link copiado')));
+    $$('#lista-links [data-alt]').forEach((b) => b.addEventListener('click', () => copiarAlterno(lista[b.dataset.alt].link)));
+    $$('#lista-links [data-grupo]').forEach((b) => b.addEventListener('click', () => copiarTexto(lista[b.dataset.grupo].gl, 'Link del grupo copiado')));
+    $$('#lista-links [data-acc]').forEach((b) => b.addEventListener('click', async () => {
+      const l = lista[b.dataset.i]; const acc = b.dataset.acc;
+      const textos = { cancelar: ['¿Cancelar este link?', 'La persona ya no podrá entrar con él. Se puede reactivar.'], reactivar: ['¿Reactivar este link?', ''], eliminar: ['¿Eliminar este link?', 'No tiene carpeta ni fila en Trámites. No se puede deshacer.'] }[acc];
+      if (!(await confirmar({ titulo: textos[0], texto: `${l.nombre} · ${l.pais}. ${textos[1]}`, boton: acc[0].toUpperCase() + acc.slice(1), peligro: acc !== 'reactivar' }))) return;
+      b.disabled = true;
+      try { const r = await Datos.operacion('opEnlaceAccion', l.token, acc); toast(r.msg || 'Listo'); await cargar(); } catch (e) { errorOp(e); b.disabled = false; }
+    }));
+  };
+  $('#l-exporta')?.addEventListener('click', (e) => { e.preventDefault(); descargarCSV('Links creados', [['Nombre', 'Trámite', 'Estado', 'Vence', 'Grupo', 'Link'], ...links.map((x) => [x.nombre, x.pais, x.estado, x.vence, x.grupo, x.link])]); });
+  const cargar = async () => { try { await leerOp('opEnlaces', [], (d) => { links = d; pinta(); }); } catch (e) { $('#lista-links').innerHTML = `<div class="vacio">${h(e.message)}</div>`; } };
+  $('#l-buscar').addEventListener('input', (e) => { uiOp.linkTexto = e.target.value; uiOp.linkPagina = 1; pinta(); });
+  $$('#l-estado button').forEach((b) => b.addEventListener('click', () => { uiOp.linkEstado = b.dataset.e; uiOp.linkPagina = 1; pinta(); }));
+  cargar();
+
+  // Crear (con el mismo aviso de repetidos que Operación; el id evita crear dos veces si se reintenta)
+  let idOp = crypto.randomUUID();
+  $('#f-crear').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target; const boton = $('#crear');
+    if (!f.tramite.value) return toast('Elige el trámite', 'error');
+    boton.disabled = true;
+    try {
+      let r = await Datos.operacion('opCrear', f.tramite.value, f.nombres.value, idOp, false);
+      if (r && r.repetido) {
+        if (!(await confirmar({ titulo: '¿Crear de todos modos?', texto: r.error, boton: 'Crear otro' }))) return;
+        r = await Datos.operacion('opCrear', f.tramite.value, f.nombres.value, idOp, true);
+      }
+      if (!r || !r.ok) throw new Error((r && r.error) || 'No se pudo crear.');
+      idOp = crypto.randomUUID(); f.nombres.value = '';
+      const msgs = [...(r.grupo ? [{ nombre: `Grupo ${r.codigo} (${r.personas.length} personas)`, link: r.grupo.link, msg: r.grupo.msg }] : []), ...r.personas];
+      $('#creados').innerHTML = `<div class="pila" style="gap:.5rem">${msgs.map((p, i) => `<div class="tarjeta" style="padding:.7rem .9rem">
+          <b>${h(p.nombre)}</b><p class="chico" style="white-space:pre-wrap;margin:.3rem 0">${h(p.msg)}</p>
+          <div class="acciones"><button type="button" class="boton chico" data-m="${i}">${ic('copiar')} Copiar mensaje</button><button type="button" class="boton chico fantasma" data-l="${i}">Copiar link</button><button type="button" class="boton chico fantasma" data-la="${i}" title="Mensaje con el link alterno, si el principal no le abre">Mensaje con link alterno</button></div></div>`).join('')}
+        ${r.sinCarpeta && r.sinCarpeta.length ? `<p class="pildora ambar">Sin carpeta de Drive: ${h(r.sinCarpeta.join(', '))}</p>` : ''}</div>`;
+      $$('#creados [data-m]').forEach((b) => b.addEventListener('click', () => copiarTexto(msgs[b.dataset.m].msg, 'Mensaje copiado')));
+      $$('#creados [data-la]').forEach((b) => b.addEventListener('click', () => copiarAlterno(msgs[b.dataset.la].msg, 'Mensaje con link alterno copiado')));
+      $$('#creados [data-l]').forEach((b) => b.addEventListener('click', () => copiarTexto(msgs[b.dataset.l].link, 'Link copiado')));
+      toast(`${r.personas.length} link(s) creado(s)`);
+      cargar();
+    } catch (err) { errorOp(err); } finally { boton.disabled = false; }
+  });
+}
+
+// ---------- Trámites (pestaña «Trámites» de Operación) ----------
+async function vistaTramites(buscar, ajustes) {
+  if (buscar) { uiOp.tramQ = buscar; uiOp.tramPais = ''; uiOp.tramEstatus = ''; uiOp.tramPagina = 1; history.replaceState(null, '', '#tramites'); }
+  titulo(['Trámites']);
+  const casos = await Datos.listar('casos');
+  const casoDe = (idOp) => casos.find((k) => k.operacionId === idOp);
+  main().innerHTML = `
+    <div class="pagina-cab"><div><h1>Trámites</h1><p>Cada persona con su estatus, notas y carpeta, como en la pestaña «Trámites» de Operación.</p></div>
+      ${esAdmin(ajustes.rol) ? `<div class="acciones"><button class="boton" id="t-exporta">${ic('bajar')} Exportar</button><button class="boton" id="ver-borrados">${ic('renovar')} Borrados</button></div>` : ''}</div>
+    <div class="herramientas">
+      <div class="campo-busqueda">${ic('buscar')}<input id="t-buscar" type="search" placeholder="Nombre, contacto, país, grupo o ID" value="${h(uiOp.tramQ)}"></div>
+      <select id="t-pais" style="width:auto"><option value="">Todos los países</option></select>
+      <select id="t-estatus" style="width:auto"><option value="">Todos los estatus</option></select>
+      <div class="segmentos" id="t-vista" role="group" aria-label="Tipo de vista"><button data-v="tabla" title="Tabla">${ic('lista')} Tabla</button><button data-v="tarjetas" title="Tarjetas">${ic('tablero')} Tarjetas</button></div>
+    </div>
+    <div id="t-lote"></div>
+    <section class="tarjeta" id="tabla-tram"><div class="vacio">Cargando Trámites de Operación…</div></section>`;
+  let r = null;
+  const marcadas = uiOp.tramMarca || (uiOp.tramMarca = new Map()); // varias personas (aunque estén en otras páginas) para cambiarles el estatus juntas
+  const llaveT = (t) => t.fila + '|' + t.nombre;
+  const cargar = async () => {
+    const f = { q: uiOp.tramQ, pais: uiOp.tramPais, estatus: uiOp.tramEstatus, pagina: uiOp.tramPagina };
+    // Una respuesta vieja (de antes de escribir o cambiar el filtro) no debe repintar: al soltar el foco borraba la búsqueda.
+    const vigente = () => f.q === uiOp.tramQ && f.pais === uiOp.tramPais && f.estatus === uiOp.tramEstatus && f.pagina === uiOp.tramPagina;
+    try { await leerOp('opTramites', [f], (d) => { if (!vigente()) return; r = d; pintaTodo(); }); } catch (e) { $('#tabla-tram').innerHTML = `<div class="vacio">${h(e.message)}</div>`; }
+  };
+  $$('#t-vista [data-v]').forEach((b) => b.addEventListener('click', () => { uiOp.tramVista = b.dataset.v; try { localStorage.setItem('tfm-tram-vista', b.dataset.v); } catch (e) { /* sin almacenamiento */ } if (r) pinta(); }));
+  if (!uiOp.tramVista) { try { uiOp.tramVista = localStorage.getItem('tfm-tram-vista') || 'tabla'; } catch (e) { uiOp.tramVista = 'tabla'; } }
+  const pintaTodo = () => {
+    const opciones = (lista, sel, todos) => `<option value="">${todos}</option>` + lista.map((x) => `<option value="${h(x.v)}" ${x.v === sel ? 'selected' : ''}>${h(x.v)} (${x.n})</option>`).join('');
+    $('#t-pais').innerHTML = opciones(r.paises || [], uiOp.tramPais, 'Todos los países');
+    $('#t-estatus').innerHTML = opciones(r.estatus || [], uiOp.tramEstatus, 'Todos los estatus');
+    pinta();
+  };
+  const etiquetaEstatusOp = (e) => `<span class="etq etq-neutro">${h(e || '(sin estatus)')}</span>`;
+  const pinta = () => {
+    const filas = r.filas || [];
+    const pieza = (t, i) => { const k = t.caso && casoDe(t.caso.id); return {
+      persona: `<label style="display:inline-flex;gap:.4rem;align-items:center;cursor:pointer"><input type="checkbox" data-marca="${i}" ${marcadas.has(llaveT(t)) ? 'checked' : ''} style="width:auto"><b class="tr-nombre">${h(t.nombre)}</b></label>${t.contacto ? ` <small class="tenue">(${h(textoContacto(t.contacto))})</small>` : ''}${(t.contactoDe || []).length ? `<br><small class="tenue">Es contacto de ${h(t.contactoDe.join(', '))}</small>` : ''}<br><span class="pildora tr-pais">${h(t.pais)}</span>${t.grupo ? ' ' + chipGrupo(t.grupo) : ''}
+          <div class="acciones" style="margin-top:.3rem;flex-wrap:wrap"><a class="boton chico" href="${h(hrefPersona(t.nombre))}">${ic('info')} Ficha</a>${t.token ? `<a class="boton chico fantasma" href="#ficha/${h(t.token)}">Respuestas</a>` : ''}${r.admin ? `<details class="menu-mas"><summary class="boton chico fantasma" title="Más acciones" aria-label="Más acciones">⋯</summary><div class="menu-mas-lista"><button class="boton chico peligro" data-borra="${i}">${ic('basura')} Borrar de Trámites</button></div></details>` : ''}${t.carpeta ? `<a class="boton chico fantasma" href="${h(urlSegura(t.carpeta))}" target="_blank" rel="noopener">Carpeta</a>` : ''}${r.admin && t.carpeta ? `<button class="boton chico fantasma" data-revc="${i}" title="Quita las carpetas que ya no existen">Revisar carpetas</button>` : ''}${t.gl ? `<button class="boton chico fantasma" data-gl="${i}">Link del grupo</button>` : ''}</div>
+          ${r.admin && (t.pago || t.monto) ? `<small class="tenue">Pago: ${h(t.pago || '')} ${t.monto ? '$' + h(t.monto) : ''}</small>` : ''}${t.aut ? `<br><small class="tenue">${h(t.aut)}</small>` : ''}`,
+      est: t.caso ? `${etiquetaEstatusOp(t.estatus)}<br><small class="tenue">Lo lleva el caso${k ? ` <a href="#caso/${h(k.id)}">${h(k.id)}</a>` : ` ${h(t.caso.id)} (Operación)`}: avánzalo ahí.</small>` : `<select data-est="${i}" style="width:auto">${ESTATUS_OP.concat(ESTATUS_OP.includes(t.estatus) ? [] : [t.estatus]).map((e) => `<option ${e === t.estatus ? 'selected' : ''}>${h(e)}</option>`).join('')}</select>`,
+      id: `<input type="text" data-idc="${i}" value="${h(t.id || '')}" maxlength="200" placeholder="ID o correo" aria-label="ID / correo" autocomplete="off" style="min-width:11rem">`,
+      notas: `<textarea data-notas="${i}" rows="2" style="min-width:14rem">${h(t.notas || '')}</textarea>`,
+      caso: `${k ? `<a href="#caso/${h(k.id)}">${h(k.id)}</a><br><small class="tenue">${h(k.estado === 'Abierto' ? pasoDe(k).que : k.estado)}</small>` : t.caso ? `<small class="tenue">${h(t.caso.id)} (Operación)</small>` : ''}` }; };
+    const vista = uiOp.tramVista === 'tarjetas' ? 'tarjetas' : 'tabla';
+    $$('#t-vista [data-v]').forEach((b) => b.classList.toggle('activo', b.dataset.v === vista));
+    $('#tabla-tram').innerHTML = (filas.length ? (vista === 'tarjetas'
+      ? `<div class="tram-tarjetas">${filas.map((t, i) => { const p = pieza(t, i); return `<article class="tram-tarjeta"><div class="tram-t-cab">${p.persona}</div>
+          <div class="tram-t-campos"><label>Estatus${p.est}</label><label>ID / correo${p.id}</label><label class="ancho">Notas${p.notas}</label></div>
+          ${p.caso ? `<div class="tram-t-caso tenue chico">Caso: ${p.caso}</div>` : ''}</article>`; }).join('')}</div>`
+      : `<div class="tabla-envoltura"><table class="tabla-movil tabla-tram"><thead><tr><th>Persona</th><th>Estatus</th><th>ID / correo</th><th>Notas</th><th>Caso</th></tr></thead><tbody>
+      ${filas.map((t, i) => { const p = pieza(t, i); return `<tr><td>${p.persona}</td><td>${p.est}</td><td class="ancha">${p.id}</td><td class="ancha">${p.notas}</td><td>${p.caso}</td></tr>`; }).join('')}
+      </tbody></table></div>`) : '')
+      + (filas.length ? `${r.paginas > 1 ? `<div class="acciones" style="padding:.8rem;justify-content:center"><button class="boton chico" id="t-ant" ${r.pagina <= 1 ? 'disabled' : ''}>Anterior</button><span class="tenue chico">Página ${r.pagina} de ${r.paginas} · ${r.total} personas</span><button class="boton chico" id="t-sig" ${r.pagina >= r.paginas ? 'disabled' : ''}>Siguiente</button></div>` : ''}` : `<div class="vacio">${ic('check')}<div>Nadie con este filtro.</div></div>`);
+    const guardar = async (t, campo, valor, el) => {
+      const antes = t[campo] || '';
+      if (valor === antes) return;
+      el.disabled = true;
+      try {
+        await guardaTramite({ fila: t.fila, nombre: t.nombre, pais: t.pais, cid: t.cid, antes }, campo, valor);
+        t[campo] = valor; toast('Guardado');
+      } catch (e) { errorOp(e); if ('actual' in e) t[campo] = e.actual; el.value = t[campo] || ''; } finally { el.disabled = false; }
+    };
+    $$('#tabla-tram [data-est]').forEach((s) => s.addEventListener('change', () => guardar(r.filas[s.dataset.est], 'estatus', s.value, s)));
+    $$('#tabla-tram [data-notas]').forEach((a) => a.addEventListener('blur', () => guardar(r.filas[a.dataset.notas], 'notas', a.value.trim(), a)));
+    $$('#tabla-tram [data-idc]').forEach((c) => c.addEventListener('blur', () => guardar(r.filas[c.dataset.idc], 'id', c.value.trim(), c)));
+    $$('#tabla-tram [data-borra]').forEach((b) => b.addEventListener('click', async () => {
+      const t = r.filas[b.dataset.borra];
+      if (!(await confirmarLista({ titulo: `¿Borrar a ${t.nombre} de Trámites?`, lineas: [`${t.pais}${t.estatus ? ' · ' + t.estatus : ''}`], nota: 'Se borra su fila de Trámites (queda en «Borrados» para recuperarla) y su carpeta de Drive va a la papelera si está vacía y no la usa nadie más.', boton: 'Borrar', peligro: true }))) return;
+      b.disabled = true;
+      try { const z = await Datos.operacion('opTramitesBorra', { idOp: 'b' + Date.now() + Math.random().toString(36).slice(2, 8), fila: t.fila, nombre: t.nombre, pais: t.pais }); toast('Persona borrada de Trámites' + (z && z.carpetas ? ' · su carpeta fue a la papelera' : '')); cargar(); }
+      catch (e) { errorOp(e); b.disabled = false; }
+    }));
+    $$('#tabla-tram [data-marca]').forEach((c) => c.addEventListener('change', () => { const t = r.filas[c.dataset.marca]; if (c.checked) marcadas.set(llaveT(t), t); else marcadas.delete(llaveT(t)); pintaLote(); }));
+    pintaLote();
+    $$('#tabla-tram [data-revc]').forEach((b) => b.addEventListener('click', () => revisarCarpetasPersona(r.filas[b.dataset.revc], cargar)));
+    $$('#tabla-tram [data-gl]').forEach((b) => b.addEventListener('click', () => copiarTexto(r.filas[b.dataset.gl].gl, 'Link del grupo copiado')));
+    $('#t-ant')?.addEventListener('click', () => { uiOp.tramPagina--; cargar(); });
+    $('#t-sig')?.addEventListener('click', () => { uiOp.tramPagina++; cargar(); });
+  };
+  // Lote: cambiar el estatus de todas las marcadas (opTramitesGuardaLote, como «Cambiar estatus a…» de Operación).
+  const pintaLote = () => {
+    const el = $('#t-lote');
+    if (!marcadas.size) { el.innerHTML = ''; return; }
+    el.innerHTML = `<section class="tarjeta" style="padding:.6rem .9rem;margin-bottom:.7rem;display:flex;gap:.6rem;flex-wrap:wrap;align-items:center"><b>${marcadas.size} ${marcadas.size === 1 ? 'persona marcada' : 'personas marcadas'}</b>
+      <select id="lote-est" style="width:auto"><option value="">Cambiar estatus a…</option>${ESTATUS_OP.map((e) => `<option>${h(e)}</option>`).join('')}</select>
+      <button class="boton chico" id="lote-pag">Marcar las de esta página</button><button class="boton chico fantasma" id="lote-no">Quitar marcas</button></section>`;
+    $('#lote-pag').addEventListener('click', () => { (r.filas || []).forEach((t) => marcadas.set(llaveT(t), t)); pinta(); });
+    $('#lote-no').addEventListener('click', () => { marcadas.clear(); pinta(); });
+    $('#lote-est').addEventListener('change', async (e) => {
+      const est = e.target.value; if (!est) return;
+      const ts = [...marcadas.values()];
+      if (!(await confirmarLista({ titulo: `¿Poner «${est}» a ${ts.length} ${ts.length === 1 ? 'persona' : 'personas'}?`, lineas: ts.map((t) => `${t.nombre} · ${t.pais} (ahora: ${t.estatus || '—'})`), boton: 'Cambiar estatus' }))) { e.target.value = ''; return; }
+      e.target.disabled = true;
+      try {
+        const res = await Datos.operacion('opTramitesGuardaLote', ts.map((t, i) => ({ id: 'lote' + Date.now() + '_' + i, campo: 'estatus', valor: est, persona: { fila: t.fila, nombre: t.nombre, pais: t.pais, cid: t.cid, antes: t.estatus || '' } })));
+        const malas = (res.resultados || []).filter((x) => x.error || x.conflicto);
+        toast(malas.length ? `Cambiadas ${ts.length - malas.length}; ${malas.length} no: ${malas[0].error || 'alguien más ya la había cambiado'}` : `Estatus cambiado a ${ts.length} ${ts.length === 1 ? 'persona' : 'personas'}`, malas.length ? 'error' : 'ok');
+        marcadas.clear(); cargar();
+      } catch (err) { errorOp(err); e.target.disabled = false; }
+    });
+  };
+  // Exportar (solo Roxana e Iván): todas las páginas con el filtro actual, a CSV.
+  $('#t-exporta')?.addEventListener('click', async (ev) => {
+    const b = ev.currentTarget; b.disabled = true;
+    try {
+      const filtro = { q: uiOp.tramQ, pais: uiOp.tramPais, estatus: uiOp.tramEstatus };
+      let pag = 1, todas = [], tot = 1;
+      do { const z = await Datos.operacion('opTramites', { ...filtro, pagina: pag }); todas = todas.concat(z.filas || []); tot = z.paginas || 1; pag++; } while (pag <= tot);
+      descargarCSV('Tramites', [['Nombre', 'País', 'Grupo', 'Estatus', 'ID / correo', 'Notas', 'Carpeta'], ...todas.map((x) => [x.nombre, x.pais, x.grupo, x.estatus, x.id, x.notas, x.carpeta])]);
+      toast(`Exportadas ${todas.length} personas`);
+    } catch (e) { errorOp(e); } finally { b.disabled = false; }
+  });
+  let espera;
+  $('#ver-borrados')?.addEventListener('click', async () => {
+    let lista;
+    try { lista = (await Datos.operacion('opBorrados')).lista || []; } catch (e) { return errorOp(e); }
+    abrirDialogo(`
+      <div class="dialogo-cab"><h2>Borrados de Trámites</h2><p>Se puede recuperar la fila (y su carpeta, si sigue en la papelera).</p></div>
+      <div class="dialogo-cuerpo" style="padding:0 1.2rem;max-height:60vh;overflow:auto">${lista.length ? lista.map((x, i) => `<div style="display:flex;gap:.6rem;align-items:center;justify-content:space-between;padding:.45rem 0;border-bottom:1px solid var(--linea)">
+        <div><b>${h(x.nombre)}</b><br><small class="tenue">${h(x.pais)}${x.estatus ? ' · ' + h(x.estatus) : ''} · borró ${h(x.quien)} el ${h(String(x.cuando).slice(0, 16))}</small></div>
+        ${x.recuperado ? `<small class="tenue">Recuperado</small>` : `<button class="boton chico" data-rec="${i}">Recuperar</button>`}</div>`).join('') : '<p class="tenue">No hay borrados.</p>'}</div>
+      <div class="dialogo-pie"><button class="boton primario" data-cerrar>Cerrar</button></div>`,
+    (d, cerrar) => $$('[data-rec]', d).forEach((b) => b.addEventListener('click', async () => {
+      const x = lista[b.dataset.rec]; b.disabled = true;
+      try { await Datos.operacion('opRecupera', x.reg, x.nombre); toast(`${x.nombre} recuperado en Trámites`); cerrar(true); cargar(); } catch (e) { errorOp(e); b.disabled = false; }
+    })));
+  });
+  $('#t-buscar').addEventListener('input', (e) => { uiOp.tramQ = e.target.value; uiOp.tramPagina = 1; clearTimeout(espera); espera = setTimeout(cargar, 400); });
+  $('#t-pais').addEventListener('change', (e) => { uiOp.tramPais = e.target.value; uiOp.tramPagina = 1; cargar(); });
+  $('#t-estatus').addEventListener('change', (e) => { uiOp.tramEstatus = e.target.value; uiOp.tramPagina = 1; cargar(); });
+  cargar();
+}
+
+// ---------- Fase 2: seguimiento y carpetas ----------
+// Recordatorios («Seguimiento»), Atrasados y Por revisar los ve todo el equipo; Carpetas y Ausencias solo Roxana e Iván
+// (el servidor vuelve a revisarlo: carpAdmin_ y opSoloAdmin_ de Operación).
+MENU.splice(MENU.findIndex((m) => m[0] === 'tramites') + 1, 0, ['seguimiento', 'Seguimiento', 'reloj']);
+Object.assign(uiOp, { seg: 'recordatorios', segQ: '', atrF: 'todos', carVer: 'pendientes', carQ: '', carPagina: 1 });
+const VISTAS_SEG = [['recordatorios', 'Recordatorios'], ['atrasados', 'Atrasados'], ['revisar', 'Por revisar'], ['carpetas', 'Carpetas', true], ['ausencias', 'Ausencias', true]];
+
+async function vistaSeguimiento(sub, ajustes) {
+  const admin = esAdmin(ajustes.rol);
+  const vistas = VISTAS_SEG.filter((v) => !v[2] || admin);
+  if (sub && vistas.some((v) => v[0] === sub)) uiOp.seg = sub;
+  if (!vistas.some((v) => v[0] === uiOp.seg)) uiOp.seg = 'recordatorios';
+  titulo(['Seguimiento']);
+  main().innerHTML = `
+    <div class="pagina-cab"><div><h1>Seguimiento</h1><p>A quién recordarle algo, qué va atrasado y qué falta revisar, como en Operación.</p></div></div>
+    <div class="herramientas"><div class="segmentos" id="seg-vistas">${vistas.map(([k, t]) => `<button data-v="${k}" class="${k === uiOp.seg ? 'activo' : ''}">${h(t)}</button>`).join('')}</div></div>
+    <div id="seg-cuerpo"><section class="tarjeta"><div class="vacio">Cargando…</div></section></div>`;
+  $$('#seg-vistas [data-v]').forEach((b) => b.addEventListener('click', () => { location.hash = '#seguimiento/' + b.dataset.v; }));
+  const cuerpo = $('#seg-cuerpo');
+  const fallo = (e) => { cuerpo.innerHTML = `<section class="tarjeta"><div class="vacio">${h(e.message || String(e))}</div></section>`; };
+  try { await ({ recordatorios: segRecordatorios, atrasados: segAtrasados, revisar: segPorRevisar, carpetas: segCarpetas, ausencias: segAusencias })[uiOp.seg](cuerpo, ajustes); }
+  catch (e) { fallo(e); }
+}
+
+/** Buscador simple sobre una lista ya cargada (por nombre y país). */
+function filtraSeg(lista, q) { const n = normal(q || ''); return n ? lista.filter((x) => normal(`${x.nombre || x.cliente || ''} ${x.pais || ''} ${(x.contacto && x.contacto.nombre) || ''} ${(x.contacto && x.contacto.whatsapp) || ''}`).includes(n)) : lista; }
+
+async function segRecordatorios(cuerpo) { return leerOp('opSeguimiento', [], (r) => segRecordatoriosPinta(cuerpo, r)); }
+function segRecordatoriosPinta(cuerpo, r) {
+  const lista = r.lista || [];
+  cuerpo.innerHTML = `
+    <p class="tenue chico" style="margin:0 0 .7rem">A quién le falta algo para terminar su trámite. La lista se actualiza sola cada madrugada${r.actualizado ? ` (última: ${h(r.actualizado)})` : ''}.</p>
+    <div class="herramientas"><div class="campo-busqueda">${ic('buscar')}<input id="sg-q" type="search" placeholder="Nombre" value="${h(uiOp.segQ)}"></div></div>
+    <div id="sg-lista" class="pila" style="gap:.6rem"></div>`;
+  const pinta = () => {
+    const ver = juntaPorGrupo(filtraSeg(lista, uiOp.segQ));
+    $('#sg-lista').innerHTML = ver.length ? ver.map((x) => { const i = lista.indexOf(x); return `<section class="tarjeta" style="padding:.8rem 1rem">
+      <div style="display:flex;justify-content:space-between;gap:.6rem;flex-wrap:wrap"><div><a href="${h(hrefPersona(x.nombre))}"><b>${h(x.nombre)}</b></a>${x.contacto ? ` <small class="tenue">(${h(textoContacto(x.contacto))})</small>` : ''} <small class="tenue">${h(x.dias)} días</small>${x.grupo ? ' ' + chipGrupo(x.grupo) : ''}</div><span class="pildora">${h(x.situacion)}</span></div>
+      ${x.msg ? `<p class="chico" style="white-space:pre-wrap;margin:.45rem 0;max-height:6.5em;overflow:auto">${h(x.msg)}</p>` : ''}
+      <div class="acciones" style="flex-wrap:wrap">${x.msg ? `<button class="boton chico" data-m="${i}">${ic('copiar')} Copiar mensaje</button>` : ''}${x.link ? `<button class="boton chico fantasma" data-k="${i}">${ic('copiar')} Copiar link</button><button class="boton chico fantasma" data-ka="${i}" title="Link alterno, si el principal no le abre">Link alterno</button>` : ''}${x.gl ? `<button class="boton chico fantasma" data-g="${i}">Link del grupo</button>` : ''}${(x.docs || []).length ? `<button class="boton chico" data-ov="${i}" title="El documento llegó por WhatsApp, correo o en persona: deja de contar como faltante">${ic('check')} Recibido por otra vía</button>` : ''}${x.celular ? (x.contacto ? `<a class="boton chico" target="_blank" rel="noopener" href="${linkWhatsApp(x.celular)}" title="WhatsApp del contacto: ${h(x.contacto.nombre)}">${ic('chat')} ${h(x.celular)}</a>` : `<small class="tenue">${h(x.celular)}</small>`) : ''}</div>
+      ${x.aut ? `<small class="tenue">${h(x.aut)}</small>` : ''}</section>`; }).join('')
+      : `<section class="tarjeta"><div class="vacio">${ic('check')}<div>${lista.length ? 'Nadie con este nombre.' : 'No hay nadie pendiente.'}</div></div></section>`;
+    $$('#sg-lista [data-m]').forEach((b) => b.addEventListener('click', () => copiarTexto(lista[b.dataset.m].msg, 'Mensaje copiado')));
+    $$('#sg-lista [data-ka]').forEach((b) => b.addEventListener('click', () => copiarAlterno(lista[b.dataset.ka].link)));
+    $$('#sg-lista [data-k]').forEach((b) => b.addEventListener('click', () => copiarTexto(lista[b.dataset.k].link, 'Link copiado')));
+    $$('#sg-lista [data-g]').forEach((b) => b.addEventListener('click', () => copiarTexto(lista[b.dataset.g].gl, 'Link del grupo copiado')));
+    $$('#sg-lista [data-ov]').forEach((b) => b.addEventListener('click', () => docRecibidoOtraVia(lista, lista[b.dataset.ov], () => segRecordatorios(cuerpo))));
+  };
+  $('#sg-q').addEventListener('input', (e) => { uiOp.segQ = e.target.value; pinta(); });
+  pinta();
+}
+
+/** «Recibido por otra vía» (opDocRecibido): el documento llegó por WhatsApp, correo o en persona. Una persona o todo su grupo. */
+async function docRecibidoOtraVia(lista, x, despues) {
+  const grupo = x.grupo ? lista.filter((y) => y.grupo === x.grupo && y.token && (y.docs || []).length) : [];
+  const docsDe = (ps) => [...new Set(ps.flatMap((y) => y.docs || []))];
+  await abrirDialogo(`
+    <form id="ov"><div class="dialogo-cab"><h2>Recibido por otra vía</h2><p>${h(x.nombre)}: marca lo que ya llegó por WhatsApp, correo o en persona. Deja de contar como faltante y queda anotado en su Historial.</p></div>
+    <div class="dialogo-cuerpo pila" style="padding:0 1.2rem;gap:.6rem">
+      ${grupo.length > 1 ? `<label class="campo"><span>¿A quién?</span><select name="quien"><option value="uno">Solo a ${h(x.nombre)}</option><option value="grupo">A las ${grupo.length} personas del grupo ${h(x.grupo)} (solo donde les falte)</option></select></label>` : ''}
+      <div class="campo"><span>Documentos</span><div id="ov-docs" class="pila" style="gap:.3rem"></div></div>
+      <label class="campo"><span>Nota (opcional, p. ej. «lo mandó por WhatsApp el 1 de dic»)</span><input name="nota" maxlength="160"></label>
+    </div>
+    <div class="dialogo-pie"><button type="button" class="boton fantasma" data-cerrar>Cancelar</button><button class="boton primario">Marcar como recibido</button></div></form>`,
+  (d, cerrar) => {
+    const f = $('#ov', d), personas = () => (f.quien && f.quien.value === 'grupo' ? grupo : [x]);
+    const pintaDocs = () => { $('#ov-docs', d).innerHTML = docsDe(personas()).map((n) => `<label style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" name="doc" value="${h(n)}" checked> ${h(n)}</label>`).join(''); };
+    pintaDocs(); if (f.quien) f.quien.addEventListener('change', pintaDocs);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const docs = $$('[name=doc]:checked', d).map((i) => i.value), b = $('.dialogo-pie .primario', d);
+      if (!docs.length) return toast('Marca al menos un documento', 'error');
+      b.disabled = true;
+      try {
+        const r = await Datos.operacion('opDocRecibido', personas().map((y) => y.token), docs, f.nota.value);
+        toast(r.personas ? `Listo: ${docs.join(', ')} · ${r.personas} persona${r.personas > 1 ? 's' : ''}` : 'Nada que cambiar: ya no les faltaba');
+        cerrar(); despues();
+      } catch (er) { toast(er.message, 'error'); b.disabled = false; }
+    });
+  });
+}
+
+/** «Agregar personas» sin formulario (opAgregar de Operación): solo fila en Trámites y carpeta en Drive. */
+async function agregarSinFormulario(login) {
+  const paises = (login.paises || []).flatMap((p) => (p === 'China' ? [{ v: 'China|Estándar', t: 'China · Estándar' }, { v: 'China|Integral', t: 'China · Integral' }] : [{ v: p, t: p }]));
+  const estatus = login.estatus || ESTATUS_OP;
+  const idOp = 'a' + Date.now() + Math.random().toString(36).slice(2, 8);
+  await abrirDialogo(`
+    <form id="sf"><div class="dialogo-cab"><h2>Agregar sin formulario</h2><p>Para quien no va a usar un link de formulario: se agrega a Trámites y se crea su carpeta en Drive dentro del país (y de la carpeta del grupo, si son varias).</p></div>
+    <div class="dialogo-cuerpo pila" style="padding:0 1.2rem;gap:.6rem">
+      <label class="campo"><span>País o trámite</span><select name="pais" required><option value="">Elige…</option>${paises.map((p) => `<option value="${h(p.v)}">${h(p.t)}</option>`).join('')}</select></label>
+      <label class="campo"><span>Estatus</span><select name="estatus">${estatus.map((e) => `<option ${e === 'Nuevo' ? 'selected' : ''}>${h(e)}</option>`).join('')}</select></label>
+      <label class="campo"><span>Nombre completo de cada persona (uno por renglón, máximo 20; 2 o más quedan juntas como un grupo)</span><textarea name="nombres" rows="4" required></textarea></label>
+      <label class="campo" data-grupo hidden><span>Grupo (opcional; si lo dejas vacío se crea un código M####)</span><input name="grupo"></label>
+      <label class="campo" data-id><span>ID o correo (opcional)</span><input name="id"></label>
+      <label class="campo"><span>Notas (opcional)</span><textarea name="notas" rows="2"></textarea></label>
+    </div>
+    <div class="dialogo-pie"><button type="button" class="boton fantasma" data-cerrar>Cancelar</button><button class="boton primario">Agregar</button></div></form>`,
+  (d, cerrar) => {
+    const f = $('#sf', d), nombres = () => [...new Set(f.nombres.value.split(/\r?\n/).map((x) => x.replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 3))];
+    f.nombres.addEventListener('input', () => { const n = nombres().length; $('[data-grupo]', d).hidden = n < 2; $('[data-id]', d).hidden = n > 1; });
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ns = nombres(), b = $('.dialogo-pie .primario', d);
+      if (!ns.length) return toast('Escribe al menos un nombre completo', 'error');
+      if (ns.length > 20) return toast('Máximo 20 personas a la vez', 'error');
+      const [pais, tipo = ''] = f.pais.value.split('|');
+      const datos = { idOp, pais, tipo, estatus: f.estatus.value, solicitante: ns.join('\n'), grupo: ns.length > 1 ? f.grupo.value.trim() : '', id: ns.length > 1 ? '' : f.id.value.trim(), notas: f.notas.value.trim(), confirmaRepetido: false };
+      if (!(await confirmarLista({ titulo: `¿Agregar ${ns.length} ${ns.length === 1 ? 'persona' : 'personas'}?`, lineas: ns, nota: `${f.pais.selectedOptions[0].text} (sin formulario)${ns.length > 1 ? '\nQuedarán juntas como un grupo.' : ''}\nLas mayúsculas se ajustan solas.`, boton: 'Agregar' }))) return;
+      b.disabled = true; b.textContent = 'Agregando…';
+      try {
+        let r = await Datos.operacion('opAgregar', datos);
+        if (r && r.repetido) {
+          if (!(await confirmarLista({ titulo: 'Ya existe en Trámites', nota: r.error, boton: 'Agregar de todos modos' }))) { b.disabled = false; b.textContent = 'Agregar'; return; }
+          r = await Datos.operacion('opAgregar', { ...datos, confirmaRepetido: true });
+        }
+        if (!r || !r.ok) throw new Error((r && r.error) || 'No se pudo agregar');
+        const falta = (r.sinCarpeta || []).length;
+        toast((r.personas > 1 ? `Agregadas ${r.personas} personas en el grupo ${r.grupo}` : `Agregado en la fila ${r.fila}`) + (falta ? `. OJO: no se pudo crear la carpeta de ${r.sinCarpeta.join(', ')}` : ' · con su carpeta en Drive'), falta ? 'error' : 'ok');
+        cerrar(true);
+      } catch (err) { errorOp(err); b.disabled = false; b.textContent = 'Agregar'; }
+    });
+  });
+}
+// Atrasados: los casos de la APP que pasaron su fecha límite (desde la importación, los casos solo avanzan en la app;
+// los tableros de Operación ya no se actualizan). «Míos» usa la misma cobertura por ausencia de Operación (opLogin → cubre).
+async function segAtrasados(cuerpo, ajustes) { return leerOp('opLogin', [], async (r) => segAtrasadosPinta(cuerpo, ajustes, r, await Datos.listar('casos'))); }
+function segAtrasadosPinta(cuerpo, ajustes, r, casos) {
+  const yo = [ajustes.rol, ...(r.cubre || [])].map((x) => NOMBRE_ROL[x] || x);
+  const todos = casos.filter((c) => c.estado === 'Abierto' && atrasado(c)).sort((a, b) => (limiteDe(a) || '').localeCompare(limiteDe(b) || ''));
+  const resp = (c) => pasoDe(c).resp || '';
+  const equipo = (c) => /\so\s/.test(resp(c)) || resp(c) === 'Equipo';
+  const mio = (c) => yo.some((n) => esMio(resp(c), n));
+  const filtros = [['todos', 'Todos', todos.length], ['mias', 'Míos', todos.filter(mio).length], ['equipo', 'Sin dueño · Equipo', todos.filter(equipo).length]];
+  const pinta = () => {
+    const f = uiOp.atrF, lista = todos.filter((c) => (f === 'mias' ? mio(c) : f === 'equipo' ? equipo(c) : true));
+    cuerpo.innerHTML = `
+      <p class="tenue chico" style="margin:0 0 .7rem">Casos que pasaron su fecha límite, del más viejo al más nuevo.${(r.cubre || []).length ? ` En «Míos» también van los de ${h(r.cubre.map((x) => NOMBRE_ROL[x] || x).join(' y '))}, porque los cubres.` : ''}</p>
+      <div class="herramientas"><div class="segmentos" id="atr-f">${filtros.map(([k, t, n]) => `<button data-f="${k}" class="${k === f ? 'activo' : ''}">${h(t)} <small>${n}</small></button>`).join('')}</div></div>
+      <section class="tarjeta">${lista.length ? `<div class="tabla-envoltura"><table class="tabla-movil"><thead><tr><th>Persona</th><th>Atraso</th><th>Responsable</th><th>Caso</th></tr></thead><tbody>
+        ${lista.map((c) => { const l = limiteDe(c), dias = l ? Math.floor((Date.now() - new Date(l)) / 864e5) : 0; return `<tr>
+          <td><b>${h(c.cliente)}</b><br><small class="tenue">${h(c.tramite)} · paso ${c.paso + 1}/${c.pasos.length} · ${h(pasoDe(c).que)}</small></td>
+          <td><span class="pildora rojo">${dias <= 0 ? 'Venció hoy' : `Atrasado ${dias} ${dias === 1 ? 'día' : 'días'}`}</span>${l ? `<br><small class="tenue">límite ${h(new Date(l).toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</small>` : ''}</td>
+          <td>${h(resp(c) || '—')}</td>
+          <td><a href="#caso/${h(c.id)}">${h(c.id)}</a></td></tr>`; }).join('')}
+        </tbody></table></div>` : `<div class="vacio">${ic('check')}<div>${f === 'todos' ? '¡Nada atrasado!' : 'Nada atrasado en esta lista.'}</div></div>`}</section>`;
+    $$('#atr-f [data-f]').forEach((b) => b.addEventListener('click', () => { uiOp.atrF = b.dataset.f; pinta(); }));
+  };
+  pinta();
+}
+
+async function segPorRevisar(cuerpo) { return leerOp('opPorRevisar', [], (l) => segPorRevisarPinta(cuerpo, l || [])); }
+function segPorRevisarPinta(cuerpo, lista) {
+  cuerpo.innerHTML = `
+    <p class="tenue chico" style="margin:0 0 .7rem">Lo que la pestaña «Por revisar» de Operación marca para revisar.</p>
+    <section class="tarjeta">${lista.length ? `<div class="tabla-envoltura"><table class="tabla-movil"><thead><tr><th>Persona</th><th>Estatus</th><th>Notas</th></tr></thead><tbody>
+      ${lista.map((x, i) => `<tr><td><a href="${h(hrefPersona(x.nombre))}"><b>${h(x.nombre)}</b></a><br><small class="tenue">${h(x.pais)}${x.grupo ? ' · grupo ' + h(x.grupo) : ''}</small>${x.gl ? `<div class="acciones" style="margin-top:.3rem"><button class="boton chico fantasma" data-g="${i}">Link del grupo</button></div>` : ''}${x.aut ? `<small class="tenue">${h(x.aut)}</small>` : ''}</td>
+        <td><span class="pildora">${h(x.estatus)}</span></td><td class="chico">${h(x.notas)}</td></tr>`).join('')}
+      </tbody></table></div>` : `<div class="vacio">${ic('check')}<div>No hay nada por revisar.</div></div>`}</section>`;
+  $$('[data-g]', cuerpo).forEach((b) => b.addEventListener('click', () => copiarTexto(lista[b.dataset.g].gl, 'Link del grupo copiado')));
+}
+
+// Carpetas por vincular (pestaña de Operación del mismo nombre). Solo Roxana e Iván.
+async function segCarpetas(cuerpo) {
+  cuerpo.innerHTML = `
+    <p class="tenue chico" style="margin:0 0 .7rem">Personas de Trámites que aún no tienen su carpeta de Drive enlazada. «Pendientes» son las que ya tienen carpeta encontrada: revisa y pulsa «Vincular todas» (o una por una). «Sin carpeta» son las que no se encontraron: búscalas en Drive. Antes de vincular todas se hace una copia de la hoja y todo queda anotado para poder deshacerlo. Para quitar de una persona las carpetas que ya no existen, usa «Revisar carpetas» en Trámites.</p>
+    <div class="herramientas">
+      <div class="campo-busqueda">${ic('buscar')}<input id="car-q" type="search" placeholder="Nombre" value="${h(uiOp.carQ)}"></div>
+      <div class="segmentos" id="car-ver"></div>
+      <button class="boton" id="car-esc">${ic('renovar')} Actualizar lista (solo lo que cambió)</button> <button class="boton fantasma" id="car-esc-todo" title="Vuelve a leer todo Drive">Escaneo completo (~3 min)</button>
+    </div>
+    <div id="car-bulk" style="margin-bottom:.7rem"></div><p class="tenue chico" id="car-fecha" style="margin:0 0 .5rem"></p>
+    <div id="car-lista" class="pila" style="gap:.6rem"><section class="tarjeta"><div class="vacio">Cargando…</div></section></div>`;
+  let r = null;
+  const cargar = async () => {
+    try { await leerOp('opCarpetasPendientes', [{ q: uiOp.carQ, ver: uiOp.carVer, pagina: uiOp.carPagina }], (d) => { r = d; pinta(); }); }
+    catch (e) { $('#car-lista').innerHTML = `<section class="tarjeta"><div class="vacio">${h(e.message)}</div></section>`; }
+  };
+  const pinta = () => {
+    $('#car-ver').innerHTML = [['pendientes', 'Pendientes', r.pend], ['sin', 'Sin carpeta', r.sin], ['descartadas', 'Descartadas', r.desc]]
+      .map(([k, t, n]) => `<button data-v="${k}" class="${k === uiOp.carVer ? 'activo' : ''}">${h(t)} <small>${n || 0}</small></button>`).join('');
+    $$('#car-ver [data-v]').forEach((b) => b.addEventListener('click', () => { uiOp.carVer = b.dataset.v; uiOp.carPagina = 1; cargar(); }));
+    $('#car-fecha').textContent = r.escaneo ? 'Lista generada el ' + r.escaneo : '';
+    $('#car-bulk').innerHTML = uiOp.carVer === 'pendientes' && r.pend > 0 ? `<button class="boton primario" id="car-todas">${ic('check')} Vincular todas (${r.pend} personas)</button>` : '';
+    $('#car-todas')?.addEventListener('click', async (ev) => {
+      const b = ev.currentTarget;
+      if (!(await confirmarLista({ titulo: `¿Vincular ${r.pend} personas?`, nota: 'Se vinculan con las carpetas encontradas (si alguien tiene varias carpetas del mismo país, se enlazan todas; si solo tiene de otro país, el botón dirá de qué país es).\n\nAntes se hace una copia de la hoja y cada cambio queda anotado para poder deshacerlo. Puede tardar un par de minutos.', boton: 'Vincular todas' }))) return;
+      b.disabled = true; b.textContent = 'Vinculando… no cierres la página';
+      try { const z = await Datos.operacion('opCarpetasVinculaTodas'); toast(`Listo: ${z.personas} personas (${z.filas} filas)${z.copia ? '. Copia previa: ' + z.copia : ''}`); cargar(); }
+      catch (e) { errorOp(e); b.disabled = false; b.textContent = `Vincular todas (${r.pend} personas)`; }
+    });
+    const el = $('#car-lista');
+    if (r.sinEscaneo) { el.innerHTML = `<section class="tarjeta"><div class="vacio">Todavía no hay lista. Pulsa «Actualizar lista».</div></section>`; return; }
+    if (!r.filas.length) { el.innerHTML = `<section class="tarjeta"><div class="vacio">${ic('check')}<div>${uiOp.carVer === 'pendientes' ? 'No queda nadie por revisar.' : uiOp.carVer === 'sin' ? 'No hay personas sin carpeta.' : 'No hay personas descartadas.'}</div></div></section>`; return; }
+    el.innerHTML = r.filas.map((p, i) => `<section class="tarjeta" style="padding:.8rem 1rem">
+      <div><b>${h(p.nombre)}</b> <span class="pildora">${h(p.pais)}</span> <small class="tenue">${h(p.motivo)}</small></div>
+      ${(p.cands || []).map((x, j) => `<div style="display:flex;justify-content:space-between;gap:.6rem;flex-wrap:wrap;align-items:center;border:1px solid var(--linea);border-radius:10px;padding:.6rem .8rem;margin-top:.5rem">
+        <div><b>${h(x.nombre)}</b>${x.padre ? `<br><small class="tenue">dentro de: ${h(x.padre)}</small>` : ''}<br><small class="tenue">Carpeta de ${h(x.pais)}${x.creada ? ' · creada ' + h(x.creada) : ''}${x.archivos >= 0 ? ` · ${x.archivos} archivo${x.archivos === 1 ? '' : 's'}` : ''}</small></div>
+        <div class="acciones"><a class="boton chico fantasma" href="${h(urlSegura('https://drive.google.com/drive/folders/' + x.id))}" target="_blank" rel="noopener">Abrir</a><button class="boton chico primario" data-vin="${i}:${j}">Vincular esta</button></div></div>`).join('')}
+      <div class="acciones" style="margin-top:.5rem"><button class="boton chico fantasma" data-desc="${i}">${uiOp.carVer === 'pendientes' ? 'Ninguna de estas' : 'Devolver a pendientes'}</button></div></section>`).join('')
+      + (r.paginas > 1 ? `<div class="acciones" style="justify-content:center"><button class="boton chico" id="car-ant" ${r.pagina <= 1 ? 'disabled' : ''}>Anterior</button><span class="tenue chico">Página ${r.pagina} de ${r.paginas}</span><button class="boton chico" id="car-sig" ${r.pagina >= r.paginas ? 'disabled' : ''}>Siguiente</button></div>` : '');
+    $$('#car-lista [data-vin]').forEach((b) => b.addEventListener('click', async () => {
+      const [i, j] = b.dataset.vin.split(':').map(Number), p = r.filas[i], x = p.cands[j];
+      if (!(await confirmarLista({ titulo: `¿Vincular a ${p.nombre}?`, lineas: [`Con la carpeta «${x.nombre}»`], boton: 'Vincular' }))) return;
+      b.disabled = true;
+      try { const z = await Datos.operacion('opCarpetasVincula', { nombre: p.nombre, pais: p.pais }, x.id); toast('Vinculada' + (z.filas > 1 ? ` (${z.filas} filas)` : '')); cargar(); }
+      catch (e) { errorOp(e); b.disabled = false; }
+    }));
+    $$('#car-lista [data-desc]').forEach((b) => b.addEventListener('click', async () => {
+      const p = r.filas[b.dataset.desc]; b.disabled = true;
+      try { await Datos.operacion('opCarpetasDescarta', { nombre: p.nombre, pais: p.pais }, uiOp.carVer !== 'pendientes'); cargar(); }
+      catch (e) { errorOp(e); b.disabled = false; }
+    }));
+    $('#car-ant')?.addEventListener('click', () => { uiOp.carPagina--; cargar(); window.scrollTo(0, 0); });
+    $('#car-sig')?.addEventListener('click', () => { uiOp.carPagina++; cargar(); window.scrollTo(0, 0); });
+  };
+  let espera;
+  $('#car-q').addEventListener('input', (e) => { uiOp.carQ = e.target.value; uiOp.carPagina = 1; clearTimeout(espera); espera = setTimeout(cargar, 350); });
+  const escanea = (completo) => async (ev) => {
+    const b = ev.currentTarget, otro = completo ? $('#car-esc') : $('#car-esc-todo'), txt = b.innerHTML;
+    if (completo && !(await confirmarLista({ titulo: '¿Volver a leer todo Drive?', nota: 'Se vuelve a leer todo Drive para armar la lista. Tarda unos 3 minutos y no cambia nada en Drive ni en Trámites (se conservan las personas que ya descartaste).', boton: 'Leer todo' }))) return;
+    b.disabled = true; if (otro) otro.disabled = true; b.textContent = 'Leyendo Drive… no cierres la página';
+    try { const x = await Datos.operacion('opCarpetasEscanea', completo === true); toast(`Lista actualizada${x.incremental ? ' (solo lo que cambió)' : ''}: ${x.personas} con carpeta encontrada, ${x.sinCarpeta} sin carpeta (${x.segundos} s)`); cargar(); }
+    catch (e) { errorOp(e); }
+    finally { b.disabled = false; if (otro) otro.disabled = false; b.innerHTML = txt; }
+  };
+  $('#car-esc').addEventListener('click', escanea(false));
+  $('#car-esc-todo').addEventListener('click', escanea(true));
+  cargar();
+}
+
+/** Revisar carpetas de una persona (botón en Trámites): quita de la hoja las que ya no existen o están en la papelera. Nunca borra nada en Drive. */
+async function revisarCarpetasPersona(t, despues) {
+  let p;
+  try { p = await Datos.operacion('opCarpetasRevisa', { nombre: t.nombre, pais: t.pais }, false); } catch (e) { return errorOp(e); }
+  if (!p.items || !p.items.length) return toast('Esta persona no tiene carpetas anotadas.');
+  const et = { ok: 'sigue en Drive', papelera: 'está en la PAPELERA', falta: 'ya no se encuentra' };
+  const lineas = p.items.map((it, i) => `Carpeta ${i + 1}${it.nombre ? ` («${it.nombre}»)` : ''}: ${et[it.estado] || it.estado}`);
+  if (!p.muertas) return confirmarLista({ titulo: `Carpetas de ${t.nombre}`, lineas, nota: 'Todas siguen en Drive; no hay nada que quitar.', boton: 'Entendido' });
+  if (!(await confirmarLista({ titulo: `Carpetas de ${t.nombre}`, lineas, nota: `Se quitan los botones de las ${p.muertas} que ya no existen o están en la papelera. No se borra nada en Drive; solo se actualiza la hoja.`, boton: 'Quitar botones' }))) return;
+  try { const z = await Datos.operacion('opCarpetasRevisa', { nombre: t.nombre, pais: t.pais }, true); toast(`Listo: quité ${z.quitadas} carpeta${z.quitadas === 1 ? '' : 's'} de la lista.`); if (despues) despues(); }
+  catch (e) { errorOp(e); }
+}
+
+// Ausencias: quién cubre a quién, y los atrasados en el correo diario (en Operación están dentro de «Actividad del equipo»).
+async function segAusencias(cuerpo) { return leerOp('opAusencias', [], (r) => segAusenciasPinta(cuerpo, r)); }
+function segAusenciasPinta(cuerpo, r) {
+  const roles = r.roles || ROLES_TFM, nom = (x) => NOMBRE_ROL[x] || x;
+  const pinta = () => {
+    const m = r.cobertura || {}, c = r.correo || {};
+    cuerpo.innerHTML = `
+      <section class="tarjeta" style="padding:1rem 1.1rem;margin-bottom:.8rem"><b>Ausencias: quién cubre a quién</b>
+        <p class="tenue chico" style="margin:.3rem 0 .7rem">Quien cubre ve las tareas de la otra persona en «Míos» de Atrasados y en Operación. Quítalo cuando regrese.</p>
+        ${roles.map((a) => `<label class="campo" style="display:flex;gap:.6rem;align-items:center;margin:.35rem 0"><span style="min-width:8rem">${h(nom(a))} no está:</span>
+          <select data-aus="${h(a)}" style="width:auto"><option value="">No, sí está</option>${roles.filter((x) => x !== a).map((x) => `<option value="${h(x)}" ${m[a] === x ? 'selected' : ''}>Cubre ${h(nom(x))}</option>`).join('')}</select></label>`).join('')}
+      </section>
+      <section class="tarjeta" style="padding:1rem 1.1rem"><b>Casos atrasados en el correo diario</b>
+        <p class="tenue chico" style="margin:.3rem 0 .7rem">${c.resumen === false ? 'El resumen diario está apagado en la pestaña «Avisos» de la hoja.' : `El resumen diario se manda a las ${h(c.hora)}:00 a ${h(c.correos)} correo(s) de la pestaña «Avisos».`}${c.atrasados ? ' Ahora INCLUYE la lista de casos atrasados (y se manda aunque no haya otra novedad).' : ' Ahora NO incluye los casos atrasados.'}</p>
+        <button class="boton" id="cor-a">${c.atrasados ? 'Quitar los atrasados del correo' : 'Incluir los atrasados en el correo'}</button>
+      </section>`;
+    $$('[data-aus]', cuerpo).forEach((s) => s.addEventListener('change', async () => {
+      const a = s.dataset.aus, v = s.value; s.disabled = true;
+      try { const z = await Datos.operacion('opCobertura', a, v); r.cobertura = z.cobertura; toast(v ? `${nom(v)} cubre a ${nom(a)}` : `${nom(a)} ya no necesita cobertura`); }
+      catch (e) { errorOp(e); s.value = (r.cobertura || {})[a] || ''; } finally { s.disabled = false; }
+    }));
+    $('#cor-a', cuerpo).addEventListener('click', async () => {
+      const poner = !c.atrasados;
+      if (!(await confirmarLista({ titulo: poner ? 'Incluir los atrasados en el correo diario' : 'Quitar los atrasados del correo diario', nota: poner ? 'A partir del próximo resumen, el correo diario llevará la lista de casos atrasados a quienes ya lo reciben. No se manda nada ahora.' : 'El correo diario volverá a ser como antes. No se manda nada ahora.', boton: poner ? 'Incluir' : 'Quitar' }))) return;
+      try { const z = await Datos.operacion('opCorreoAtrasados', poner); r.correo = z.correo; toast('Guardado'); pinta(); } catch (e) { errorOp(e); }
+    });
+  };
+  pinta();
+}
+
+// ---------- Fase 3: administración (todo solo Roxana e Iván; el servidor lo exige con opSoloAdmin_) ----------
+MENU.splice(MENU.findIndex((m) => m[0] === 'seguimiento') + 1, 0, ['administracion', 'Administración', 'escudo', true]);
+Object.assign(uiOp, { adm: 'corte', msgQ: '', plaQ: '', plaF: '', actDias: 7, actSel: '' });
+const VISTAS_ADM = [['corte', 'Corte de pago'], ['resumen', 'Resumen'], ['tarifas', 'Tarifas'], ['actividad', 'Actividad'], ['mensajes', 'Mensajes'], ['plantillas', 'Plantillas'], ['pagina', 'Página de Operación']];
+
+// Fase 5: apagar (o volver a encender) la página vieja de Operación y el Panel. Los formularios de clientes no cambian.
+async function admPagina(cuerpo) {
+  // Se pinta al momento; la lista de cuentas (quién ya tiene la suya) se agrega cuando llegue.
+  let us = null, ultimo = null; const n = vistaN;
+  Datos.usuarios().then((x) => { us = x; if (ultimo && n === vistaN && cuerpo.isConnected) admPaginaPinta(cuerpo, ultimo, us); }).catch(() => null);
+  return leerOp('opPaginaVieja', [], (r) => { ultimo = r; admPaginaPinta(cuerpo, r, us); });
+}
+function admPaginaPinta(cuerpo, r, usuarios) {
+  const roles = usuarios ? new Set(usuarios.filter((u) => u.activo !== false).map((u) => u.rol)) : null;
+  const sinCuenta = roles ? ROLES_TFM.filter((x) => !roles.has(x)).map((x) => NOMBRE_ROL[x] || x) : [];
+  cuerpo.innerHTML = `
+    <section class="tarjeta" style="padding:1rem 1.1rem">
+      <b>La página de Operación y el Panel de China integral están ${r.apagada ? '<span class="pildora rojo">APAGADOS</span>' : '<span class="pildora mio">ENCENDIDOS</span>'}</b>
+      <p class="tenue chico" style="margin:.4rem 0 .8rem">${r.apagada
+        ? 'Quien abra la página vieja ve un aviso «se mudó a la app» con el enlace. Puedes volver a encenderla en cualquier momento, sin publicar nada.'
+        : 'Todo lo que se hacía ahí ya está en la app. Al apagarlos, quien abra la página vieja verá un aviso con el enlace a la app. Los formularios de los clientes, sus links y las carpetas no cambian. Se puede volver a encender aquí mismo.'}</p>
+      ${!r.apagada && sinCuenta.length ? `<p class="chico" style="margin:0 0 .8rem;color:var(--ambar)">Antes de apagar: ${h(sinCuenta.join(', '))} todavía no ${sinCuenta.length === 1 ? 'tiene' : 'tienen'} cuenta en la app (Ajustes → Cuentas del equipo).</p>` : ''}
+      <button class="boton ${r.apagada ? 'primario' : 'peligro'}" id="pv-b">${r.apagada ? 'Volver a encender la página de Operación' : 'Apagar la página de Operación y el Panel'}</button>
+    </section>`;
+  $('#pv-b', cuerpo).addEventListener('click', async (ev) => {
+    const apagar = !r.apagada, boton = ev.currentTarget;
+    if (!(await confirmarLista({ titulo: apagar ? '¿Apagar la página de Operación y el Panel?' : '¿Volver a encender la página de Operación?', lineas: apagar ? ['Quien la abra verá «se mudó a la app» con el enlace.', 'Los formularios de clientes, links y carpetas no cambian.', 'Se puede volver a encender aquí mismo.', ...(sinCuenta.length ? [`OJO: ${sinCuenta.join(', ')} aún sin cuenta en la app.`] : [])] : ['Vuelve a funcionar como antes, para todos.'], boton: apagar ? 'Apagar' : 'Encender', peligro: apagar }))) return;
+    boton.disabled = true;
+    try { await Datos.operacion('opPaginaVieja', apagar); toast(apagar ? 'Página de Operación apagada' : 'Página de Operación encendida'); admPagina(cuerpo); } catch (e) { errorOp(e); boton.disabled = false; }
+  });
+}
+const pesos = (n) => '$' + Number(n || 0).toLocaleString('en-US');
+
+async function vistaAdministracion(sub, ajustes) {
+  titulo(['Administración']);
+  if (!esAdmin(ajustes.rol)) { main().innerHTML = `<section class="tarjeta"><div class="vacio">${ic('candado')}<div>Esta sección es solo para Roxana e Iván.</div></div></section>`; return; }
+  if (sub && VISTAS_ADM.some((v) => v[0] === sub)) uiOp.adm = sub;
+  main().innerHTML = `
+    <div class="pagina-cab"><div><h1>Administración</h1><p>Corte de pago, resumen, tarifas, actividad del equipo y textos de WhatsApp, como en Operación.</p></div></div>
+    <div class="herramientas"><div class="segmentos" id="adm-vistas">${VISTAS_ADM.map(([k, t]) => `<button data-v="${k}" class="${k === uiOp.adm ? 'activo' : ''}">${h(t)}</button>`).join('')}</div></div>
+    <div id="adm-cuerpo"><section class="tarjeta"><div class="vacio">Cargando…</div></section></div>`;
+  $$('#adm-vistas [data-v]').forEach((b) => b.addEventListener('click', () => { location.hash = '#administracion/' + b.dataset.v; }));
+  const cuerpo = $('#adm-cuerpo');
+  try { await ({ corte: admCorte, resumen: admResumen, tarifas: admTarifas, actividad: admActividad, mensajes: admMensajes, plantillas: admPlantillas, pagina: admPagina })[uiOp.adm](cuerpo); }
+  catch (e) { cuerpo.innerHTML = `<section class="tarjeta"><div class="vacio">${h(e.message || String(e))}</div></section>`; }
+}
+
+const kpiAdm = (t, v, sub = '') => `<section class="tarjeta" style="padding:.8rem 1rem;flex:1;min-width:10rem"><small class="tenue">${h(t)}</small><div style="font-size:1.45rem;font-weight:700">${h(v)}</div>${sub ? `<small class="tenue">${h(sub)}</small>` : ''}</section>`;
+const tablaAdm = (enc, filas, der = () => false) => `<div class="tabla-envoltura"><table class="tabla-movil"><thead><tr>${enc.map((e, i) => `<th style="${der(i) ? 'text-align:right' : ''}">${h(e)}</th>`).join('')}</tr></thead><tbody>${filas.join('')}</tbody></table></div>`;
+
+// Corte de pago: lo «No Pagado» de Trámites; al cerrar, lo elegido pasa a «Pagado» con la fecha de hoy (opCorteCierra).
+async function admCorte(cuerpo, dado) { return dado ? admCortePinta(cuerpo, dado) : leerOp('opCorte', [], (r) => admCortePinta(cuerpo, r)); }
+function admCortePinta(cuerpo, r) {
+  const p = r.pendientes || [], ult = r.ultimo;
+  cuerpo.innerHTML = `
+    <p class="tenue chico" style="margin:0 0 .7rem">Lo que está «No Pagado» en Trámites. Al cerrar el corte, lo que dejes marcado pasa a «Pagado» con la fecha de hoy y queda un registro.</p>
+    <div style="display:flex;gap:.7rem;flex-wrap:wrap;margin-bottom:.8rem">${kpiAdm('Pendiente de pago', pesos(r.total))}${kpiAdm('Trámites pendientes', p.length)}${kpiAdm('Último corte', ult ? ult.fecha : '—', ult ? `${ult.n} trámites · ${ult.total} · ${ult.quien}` : '')}</div>
+    ${!p.length ? `<section class="tarjeta" style="margin-bottom:.8rem"><div class="vacio">${ic('check')}<div>No hay nada pendiente: todo está pagado.</div></div></section>` : `
+    <section class="tarjeta" style="padding:.8rem 1rem;margin-bottom:.8rem"><b>Por país</b><div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.4rem">${(r.porPais || []).map((x) => `<span class="pildora">${h(x.pais)} · ${x.n} · ${pesos(x.total)}</span>`).join('')}</div></section>
+    <section class="tarjeta" style="padding:.8rem 1rem;margin-bottom:.8rem">
+      <div style="display:flex;justify-content:space-between;gap:.6rem;flex-wrap:wrap;align-items:center"><b>Elige qué entra en este corte</b><span class="acciones"><button class="boton chico" id="ct-todos">Marcar todos</button><button class="boton chico" id="ct-nada">Quitar todos</button></span></div>
+      <div id="ct-lista" style="margin-top:.5rem">${p.map((x) => `<label style="display:flex;gap:.6rem;align-items:center;justify-content:space-between;padding:.4rem 0;border-bottom:1px solid var(--linea)"><span style="display:flex;gap:.6rem;align-items:center"><input type="checkbox" checked data-f="${h(x.fila)}" style="width:auto"><span><b>${h(x.nombre)}</b> <small class="tenue">${h(x.pais)}${x.grupo ? ' · Grupo ' + h(x.grupo) : ''}${x.estatus ? ' · ' + h(x.estatus) : ''}</small></span></span>${x.monto === null ? '<span class="pildora rojo">sin monto</span>' : `<b>${pesos(x.monto)}</b>`}</label>`).join('')}</div>
+      <div style="display:flex;justify-content:space-between;gap:.6rem;flex-wrap:wrap;align-items:center;margin-top:.7rem"><b id="ct-suma"></b><button class="boton primario" id="ct-cerrar">Cerrar corte</button></div>
+    </section>`}
+    ${r.sinFecha && (r.sinFecha.n || r.pagSinMonto) ? `<section class="tarjeta" style="padding:.8rem 1rem;margin-bottom:.8rem"><b>Datos por completar (solo para que lo sepas)</b>
+      ${r.sinFecha.n ? `<p class="tenue chico" style="margin:.3rem 0 0">${r.sinFecha.n} trámites están «Pagado» pero sin fecha de pago (${pesos(r.sinFecha.total)}). Cuentan en el total, pero no en ningún año.</p>` : ''}
+      ${r.pagSinMonto ? `<p class="tenue chico" style="margin:.3rem 0 0">${r.pagSinMonto} trámites están «Pagado» y no tienen monto.</p>` : ''}</section>` : ''}
+    <section class="tarjeta"><div style="padding:.8rem 1rem 0"><b>Cortes anteriores</b></div>${(r.historial || []).length ? tablaAdm(['Fecha', 'Trámites', 'Total', 'Quién'], r.historial.map((x) => `<tr><td>${h(x.fecha)}</td><td>${h(x.n)}</td><td>${h(x.total)}</td><td>${h(x.quien)}</td></tr>`)) : '<p class="tenue chico" style="padding:0 1rem 1rem">Todavía no hay cortes registrados desde aquí.</p>'}</section>`;
+  if (!p.length) return;
+  const porFila = Object.fromEntries(p.map((x) => [String(x.fila), x]));
+  const cajas = $$('#ct-lista input[type=checkbox]', cuerpo);
+  const elegidos = () => cajas.filter((c) => c.checked).map((c) => porFila[c.dataset.f]);
+  const suma = (e) => e.reduce((t, x) => t + (x.monto === null ? 0 : x.monto), 0);
+  const cuenta = () => { const e = elegidos(), sm = e.filter((x) => x.monto === null).length; $('#ct-suma').textContent = `${e.length} trámite${e.length === 1 ? '' : 's'} · ${pesos(suma(e))}${sm ? ` (${sm} sin monto)` : ''}`; $('#ct-cerrar').disabled = !e.length; };
+  cajas.forEach((c) => c.addEventListener('change', cuenta));
+  $('#ct-todos').addEventListener('click', () => { cajas.forEach((c) => { c.checked = true; }); cuenta(); });
+  $('#ct-nada').addEventListener('click', () => { cajas.forEach((c) => { c.checked = false; }); cuenta(); });
+  $('#ct-cerrar').addEventListener('click', async (ev) => {
+    const b = ev.currentTarget, e = elegidos(), t = suma(e); if (!e.length) return;
+    if (!(await confirmarLista({ titulo: `Cerrar el corte: ${e.length} trámite${e.length === 1 ? '' : 's'} · ${pesos(t)}`, lineas: e.map((x) => x.nombre + (x.monto === null ? ' · sin monto' : ' · ' + pesos(x.monto))), nota: 'Se marcarán como «Pagado» con la fecha de hoy.', boton: 'Cerrar el corte' }))) return;
+    b.disabled = true; b.textContent = 'Cerrando…';
+    try {
+      const res = await Datos.operacion('opCorteCierra', { idOp: 'c' + Date.now() + Math.random().toString(36).slice(2, 8), filas: e.map((x) => x.fila), nombres: e.map((x) => x.nombre), total: t });
+      toast(`Corte cerrado: ${res.n} trámite${res.n === 1 ? '' : 's'} · ${pesos(res.total)}`);
+      admCorte(cuerpo, res.corte);
+    } catch (err) { errorOp(err); admCorte(cuerpo); }
+  });
+  cuenta();
+}
+
+// Resumen: lo que calcula la pestaña «Resumen» de la hoja (solo lectura, salvo el año a revisar).
+async function admResumen(cuerpo, dado) { return dado ? admResumenPinta(cuerpo, dado) : leerOp('opResumen', [], (r) => admResumenPinta(cuerpo, r)); }
+function admResumenPinta(cuerpo, r) {
+  const anios = new Set(), hoyA = new Date().getFullYear();
+  (r.tablas || []).forEach((tb) => tb.filas.forEach((f) => { const a = String(f[0]).trim(); if (/^\d{4}$/.test(a)) anios.add(a); }));
+  [hoyA - 1, hoyA, hoyA + 1].forEach((a) => anios.add(String(a)));
+  (r.tiles || []).forEach((t) => { if (/^\d{4}$/.test(t.v)) anios.add(t.v); });
+  const listaA = [...anios].sort();
+  cuerpo.innerHTML = `
+    <p class="tenue chico" style="margin:0 0 .7rem">Trámites y pagos de Roxana. Se calcula solo con lo que se captura en la pestaña Trámites de la hoja.</p>
+    ${(r.tiles || []).length ? `<div style="display:flex;gap:.7rem;flex-wrap:wrap;margin-bottom:.8rem">${r.tiles.map((t) => /^año a revisar$/i.test(t.k)
+      ? `<section class="tarjeta" style="padding:.8rem 1rem;flex:1;min-width:10rem"><small class="tenue">${h(t.k)}</small><select id="rs-anio" style="font-size:1.2rem;font-weight:700;width:auto;display:block">${listaA.map((a) => `<option ${a === t.v ? 'selected' : ''}>${a}</option>`).join('')}</select></section>`
+      : kpiAdm(t.k, t.v)).join('')}</div>` : ''}
+    ${(r.tablas || []).map((tb) => `<section class="tarjeta" style="margin-bottom:.8rem"><div style="padding:.8rem 1rem 0"><b>${h(tb.t)}</b></div>${tablaAdm(tb.enc, tb.filas.map((f) => `<tr style="${/^total/i.test(String(f[0])) ? 'font-weight:700' : ''}">${f.map((c, i) => `<td style="${i ? 'text-align:right' : ''}">${h(c)}</td>`).join('')}</tr>`), (i) => i > 0)}</section>`).join('')}
+    ${!(r.tiles || []).length && !(r.tablas || []).length ? '<section class="tarjeta"><div class="vacio">La pestaña Resumen no tiene datos.</div></section>' : ''}`;
+  $('#rs-anio')?.addEventListener('change', async (e) => {
+    const s = e.target, nuevo = s.value; s.disabled = true;
+    try { const z = await Datos.operacion('opResumenAnio', nuevo); toast('Año a revisar: ' + nuevo); admResumen(cuerpo, z && z.resumen); }
+    catch (err) { errorOp(err); s.disabled = false; }
+  });
+}
+
+async function admTarifas(cuerpo) { return leerOp('opTarifas', [], (r) => admTarifasPinta(cuerpo, r)); }
+function admTarifasPinta(cuerpo, r) {
+  cuerpo.innerHTML = `
+    <p class="tenue chico" style="margin:0 0 .7rem">Lo que se cobra por trámite. Solo lectura: para cambiar un precio, agrega un renglón nuevo con su fecha de inicio en la pestaña Tarifas de la hoja (no borres los anteriores).</p>
+    <section class="tarjeta">${(r.filas || []).length ? tablaAdm(['País o trámite', 'Vigente desde', 'Tarifa (MXN)'], r.filas.map((f) => `<tr><td>${h(f.pais)}</td><td>${h(f.desde)}</td><td style="text-align:right;font-weight:600">${h(f.tarifa)}</td></tr>`), (i) => i === 2) : '<div class="vacio">No hay tarifas en la pestaña Tarifas.</div>'}</section>
+    ${(r.notas || []).length ? `<p class="tenue chico">${r.notas.map(h).join('<br>')}</p>` : ''}`;
+}
+
+// Actividad del equipo (opActividad). Las ausencias y el correo de atrasados están en Seguimiento → Ausencias.
+async function admActividad(cuerpo) { return leerOp('opActividad', [uiOp.actDias], (r) => admActividadPinta(cuerpo, r)); }
+function admActividadPinta(cuerpo, r) {
+  const dias = uiOp.actDias;
+  const cols = [['links', 'Links creados'], ['agregados', 'Agregadas a Trámites'], ['pasos', 'Pasos terminados'], ['tramites', 'Cambios en Trámites'], ['fichas', 'Fichas abiertas'], ['bajas', 'Cancelados o borrados']];
+  const pinta = () => {
+    const sel = (r.personas || []).find((p) => p.nombre === uiOp.actSel), e = r.embudo || { creados: 0, enviados: 0, pendientes: 0, vencidos: 0, cancelados: 0, paises: [] };
+    const pct = (a, b) => (b ? Math.round((100 * a) / b) + ' %' : '—');
+    cuerpo.innerHTML = `
+      <p class="tenue chico" style="margin:0 0 .7rem">Lo que cada persona hizo desde la página de Operación y desde la app. Pulsa un nombre para ver sus últimos movimientos. Las ausencias están en Seguimiento → <a href="#seguimiento/ausencias">Ausencias</a>.</p>
+      <div class="herramientas"><div class="segmentos" id="act-d">${[7, 30].map((d) => `<button data-d="${d}" class="${d === dias ? 'activo' : ''}">Últimos ${d} días</button>`).join('')}</div><button class="boton" id="act-x">${ic('bajar')} Exportar la tabla</button></div>
+      <section class="tarjeta" style="margin-bottom:.8rem">${tablaAdm(['Persona', ...cols.map((c) => c[1]), 'Días por paso'], (r.personas || []).map((p) => `<tr><td><button class="boton chico ${p.nombre === uiOp.actSel ? 'primario' : 'fantasma'}" data-p="${h(p.nombre)}">${h(p.nombre)}</button></td>${cols.map((c) => `<td style="text-align:right">${h(p[c[0]])}</td>`).join('')}<td style="text-align:right">${p.diasPaso === null ? '—' : h(p.diasPaso)}</td></tr>`), (i) => i > 0)}</section>
+      ${sel ? `<section class="tarjeta" style="padding:.8rem 1rem;margin-bottom:.8rem"><b>Últimos movimientos de ${h(sel.nombre)}</b>${sel.ultimas.length ? `<ul class="chico" style="margin:.4rem 0 0;padding-left:1.1rem">${sel.ultimas.map((u) => `<li>${h(u.f + ' · ' + u.t)}</li>`).join('')}</ul>` : '<p class="tenue chico">Sin movimientos en este periodo.</p>'}</section>` : ''}
+      <section class="tarjeta" style="padding:.8rem 1rem;margin-bottom:.8rem"><b>De los links creados en estos ${dias} días</b>
+        <div style="display:flex;gap:.7rem;flex-wrap:wrap;margin:.5rem 0">${[[e.creados, 'creados'], [e.enviados, `ya enviaron (${pct(e.enviados, e.creados)})`], [e.pendientes, 'pendientes'], [e.vencidos, 'vencidos sin usar'], [e.cancelados, 'cancelados']].map(([n, t]) => `<div><b style="font-size:1.2rem">${n}</b> <small class="tenue">${h(t)}</small></div>`).join('')}</div>
+        ${e.paises.length ? tablaAdm(['Trámite', 'Creados', 'Enviaron', 'Porcentaje'], e.paises.map((x) => `<tr><td>${h(x.pais)}</td><td style="text-align:right">${x.creados}</td><td style="text-align:right">${x.enviados}</td><td style="text-align:right">${pct(x.enviados, x.creados)}</td></tr>`), (i) => i > 0) : ''}</section>
+      <p class="tenue chico">«Días por paso»: promedio de días que un caso pasó en cada paso que esa persona terminó (incluye la espera del cliente). El registro de links creados y de fichas abiertas empezó el 24/11/2026; lo anterior no cuenta.</p>`;
+    $$('#act-d [data-d]', cuerpo).forEach((b) => b.addEventListener('click', () => { uiOp.actDias = +b.dataset.d; admActividad(cuerpo).catch(errorOp); }));
+    $$('[data-p]', cuerpo).forEach((b) => b.addEventListener('click', () => { uiOp.actSel = uiOp.actSel === b.dataset.p ? '' : b.dataset.p; pinta(); }));
+    $('#act-x').addEventListener('click', () => {
+      const filas = [['Persona', ...cols.map((c) => c[1]), 'Días por paso'], ...(r.personas || []).map((p) => [p.nombre, ...cols.map((c) => p[c[0]]), p.diasPaso === null ? '' : p.diasPaso])];
+      const csv = '﻿' + filas.map((f) => f.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `Actividad ${dias} dias.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+  };
+  pinta();
+}
+
+/** Tarjeta para editar un texto (mensaje o plantilla). guardar(nuevo) → { texto, aviso }; lanza error si falla. */
+function tarjetaTexto(x, { vars = [], ayuda = {}, filas = 3, max = 1500, conRestaurar = false, alGuardar }) {
+  const d = document.createElement('div');
+  d.className = 'tarjeta'; d.style.cssText = 'padding:.7rem .9rem;margin:.5rem 0';
+  d.innerHTML = `${x.titulo ? `<div><b>${h(x.titulo)}</b> <small class="tenue">${h(x.desc || '')}</small></div>` : ''}
+    <textarea rows="${filas}" maxlength="${max}" style="width:100%;margin:.4rem 0"></textarea>
+    ${vars.length ? `<div class="acciones" style="flex-wrap:wrap;margin-bottom:.4rem"><small class="tenue">Insertar:</small>${vars.map((v) => `<button type="button" class="boton chico fantasma" data-var="${h(v)}" title="${h(ayuda[v] || v)}">{${h(v)}}</button>`).join('')}</div>` : ''}
+    <div class="acciones" style="flex-wrap:wrap"><button class="boton chico primario" data-g disabled>Guardar</button>${conRestaurar ? '<button class="boton chico" data-r>Restaurar original</button>' : ''}<button class="boton chico fantasma" data-c>${ic('copiar')} Copiar</button><small class="tenue" data-e>${x.editado ? 'Editada por ' + h(x.editado) : ''}</small></div>`;
+  const ta = $('textarea', d), g = $('[data-g]', d), rs = $('[data-r]', d);
+  ta.value = x.texto;
+  const estado = () => { g.disabled = !ta.value.trim() || ta.value.trim() === x.texto.trim(); if (rs) rs.hidden = ta.value.trim() === String(x.defecto || '').trim(); };
+  ta.addEventListener('input', estado);
+  $$('[data-var]', d).forEach((b) => b.addEventListener('click', () => {
+    const a = ta.selectionStart ?? ta.value.length, z = ta.selectionEnd ?? a, v = '{' + b.dataset.var + '}';
+    ta.value = ta.value.slice(0, a) + v + ta.value.slice(z); ta.focus(); ta.selectionStart = ta.selectionEnd = a + v.length; estado();
+  }));
+  rs?.addEventListener('click', () => { ta.value = x.defecto; estado(); toast('Texto original puesto; pulsa «Guardar» para usarlo'); });
+  $('[data-c]', d).addEventListener('click', () => copiarTexto(ta.value));
+  g.addEventListener('click', async () => {
+    const nuevo = ta.value.trim(); if (!nuevo || nuevo === x.texto.trim()) return;
+    g.disabled = true; g.textContent = 'Guardando…';
+    try { const r = await alGuardar(nuevo, ta); if (r && r.editado) $('[data-e]', d).textContent = 'Editada por ' + r.editado; }
+    catch (e) { errorOp(e); } finally { g.textContent = 'Guardar'; estado(); }
+  });
+  estado();
+  return d;
+}
+
+// Mensajes de WhatsApp que genera Operación (links, Seguimiento, tableros): opMensajes / opMensajeGuarda.
+async function admMensajes(cuerpo) { return leerOp('opMensajes', [], (r) => admMensajesPinta(cuerpo, r)); }
+function admMensajesPinta(cuerpo, r) {
+  cuerpo.innerHTML = `
+    <p class="tenue chico" style="margin:0 0 .7rem">Todos los mensajes de WhatsApp que genera Operación. Edita el texto y pulsa «Guardar»: se usa desde ese momento en los links, el Seguimiento y los tableros. Lo que va entre llaves, como {nombre}, se llena solo.</p>
+    <div class="herramientas"><div class="campo-busqueda">${ic('buscar')}<input id="msg-q" type="search" placeholder="Buscar en los mensajes" value="${h(uiOp.msgQ)}"></div></div>
+    <div id="msg-l"></div>`;
+  const pinta = () => {
+    const q = normal(uiOp.msgQ), el = $('#msg-l', cuerpo); let grp = '';
+    el.innerHTML = '';
+    (r.secciones || []).forEach((s) => {
+      const items = s.items.filter((x) => !q || normal(`${s.tit} ${x.titulo} ${x.desc} ${x.texto}`).includes(q));
+      if (!items.length) return;
+      if (s.grp !== grp) { grp = s.grp; el.insertAdjacentHTML('beforeend', `<h3 class="chico tenue" style="margin:1rem 0 .4rem">${h(grp)}</h3>`); }
+      const det = document.createElement('details'); det.className = 'tarjeta'; det.style.cssText = 'padding:.6rem .9rem;margin-bottom:.5rem';
+      det.innerHTML = `<summary style="cursor:pointer"><b>${h(s.tit)}</b> <small class="tenue">${items.length} mensaje${items.length === 1 ? '' : 's'}</small></summary>`;
+      const arma = () => { if (det.children.length > 1) return; items.forEach((x) => det.appendChild(tarjetaTexto(x, { vars: x.vars || [], ayuda: r.ayuda || {}, conRestaurar: true, alGuardar: async (nuevo) => {
+        if (x.texto.includes('{link}') && !nuevo.includes('{link}') && !(await confirmarLista({ titulo: '¿Guardar sin {link}?', nota: 'Este mensaje antes llevaba {link} y el nuevo ya no. Sin el link el cliente no podrá entrar.', boton: 'Guardar así', peligro: true }))) return null;
+        const z = await Datos.operacion('opMensajeGuarda', x.id, nuevo);
+        if (z && z.sinCambio) toast('Sin cambios'); else { x.texto = nuevo; toast('Mensaje guardado' + (/^sg:/.test(x.id) ? ' · Seguimiento actualizado' : '')); }
+        return z;
+      } }))); };
+      det.addEventListener('toggle', () => { if (det.open) arma(); });
+      if (q) { det.open = true; arma(); }
+      el.appendChild(det);
+    });
+    if (!el.firstChild) el.innerHTML = '<section class="tarjeta"><div class="vacio">Sin resultados.</div></section>';
+  };
+  let espera;
+  $('#msg-q', cuerpo).addEventListener('input', (e) => { uiOp.msgQ = e.target.value; clearTimeout(espera); espera = setTimeout(pinta, 150); });
+  pinta();
+}
+
+// Plantillas de WhatsApp (copia de las de Odoo; guardar aquí no cambia Odoo): opPlantillas / opPlantillaGuarda.
+async function admPlantillas(cuerpo) { return leerOp('opPlantillas', [], (r) => admPlantillasPinta(cuerpo, r)); }
+function admPlantillasPinta(cuerpo, r) {
+  const todas = r.plantillas || [];
+  cuerpo.innerHTML = `
+    <p class="tenue chico" style="margin:0 0 .7rem">Copia de las plantillas de Odoo (28 de noviembre). Lo que guardes aquí no cambia Odoo. Los números de cuenta y tarjeta salen ocultos hasta que los escribas.</p>
+    <div class="herramientas"><div class="campo-busqueda">${ic('buscar')}<input id="pla-q" type="search" placeholder="Buscar en las plantillas" value="${h(uiOp.plaQ)}"></div>
+      <select id="pla-f" style="width:auto">${[['', 'Todas'], ['Aprobada', 'Aprobada'], ['Borrador', 'Borrador']].map(([v, t]) => `<option value="${v}" ${v === uiOp.plaF ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div id="pla-l"></div>`;
+  const pinta = () => {
+    const q = normal(uiOp.plaQ), lista = todas.filter((x) => (!uiOp.plaF || x.estado === uiOp.plaF) && (!q || normal(`${x.nombre} ${x.texto}`).includes(q)));
+    const el = $('#pla-l', cuerpo);
+    el.innerHTML = `<p class="tenue chico">${lista.length} de ${todas.length} plantillas</p>`;
+    lista.forEach((x) => {
+      const det = document.createElement('details'); det.className = 'tarjeta'; det.style.cssText = 'padding:.6rem .9rem;margin-bottom:.5rem';
+      det.innerHTML = `<summary style="cursor:pointer"><b>${h(x.nombre)}</b> <small class="tenue">${h(x.estado)}${x.imagen ? ' · lleva imagen en Odoo' : ''}</small></summary>`;
+      det.addEventListener('toggle', () => { if (det.open && det.children.length < 2) det.appendChild(tarjetaTexto(x, { filas: 4, max: 4000, alGuardar: async (nuevo, ta) => {
+        let z = await Datos.operacion('opPlantillaGuarda', x.id, nuevo, x.texto);
+        if (z && z.conflicto) {
+          if (!(await confirmarLista({ titulo: 'Otra persona cambió esta plantilla', nota: 'La cambiaron mientras la editabas. ¿Guardar tu texto encima del suyo?', boton: 'Guardar encima', peligro: true }))) { x.texto = z.texto; ta.value = z.texto; ta.dispatchEvent(new Event('input')); return null; }
+          x.texto = z.texto; z = await Datos.operacion('opPlantillaGuarda', x.id, nuevo, x.texto);
+        }
+        x.texto = nuevo; if (z && z.editado) x.editado = z.editado;
+        toast(z && z.sinCambio ? 'Sin cambios' : 'Plantilla guardada');
+        return z;
+      } })); });
+      el.appendChild(det);
+    });
+    if (!lista.length) el.innerHTML = '<section class="tarjeta"><div class="vacio">Sin resultados.</div></section>';
+  };
+  let espera;
+  $('#pla-q', cuerpo).addEventListener('input', (e) => { uiOp.plaQ = e.target.value; clearTimeout(espera); espera = setTimeout(pinta, 150); });
+  $('#pla-f', cuerpo).addEventListener('change', (e) => { uiOp.plaF = e.target.value; pinta(); });
+  pinta();
+}
+
+// ---------- Fase 4: Panel de China integral y fichas de clientes ----------
+MENU.splice(MENU.findIndex((m) => m[0] === 'seguimiento') + 1, 0, ['china', 'China integral', 'tablero'], ['fichas', 'Fichas', 'info']);
+Object.assign(uiOp, { chF: 'mias', chQ: '', chAbierto: '', fichaQ: '' });
+
+/** Llama una función del Panel (Panel.gs) por opPanel. Estas responden { ok:false, msg } en lugar de lanzar error. */
+async function panel(fn, ...args) {
+  const r = await Datos.operacion('opPanel', fn, args);
+  if (r && r.ok === false) throw new Error(r.msg || r.error || 'No se pudo.');
+  return r;
+}
+/** Botón que pide un segundo toque para confirmar (como en el Panel). Devuelve true en el segundo toque. */
+function segundoToque(b, textoConf, textoNormal, ms = 4000) {
+  if (b.dataset.conf) { clearTimeout(+b.dataset.conf); delete b.dataset.conf; return true; }
+  b.textContent = textoConf; b.classList.add('peligro');
+  b.dataset.conf = setTimeout(() => { delete b.dataset.conf; b.classList.remove('peligro'); b.textContent = textoNormal; }, ms);
+  return false;
+}
+
+async function vistaChina(_, ajustes) {
+  titulo(['China integral']);
+  main().innerHTML = `
+    <div class="pagina-cab"><div><h1>China integral</h1><p>Los casos de China integral (el Panel de Operación): cada paso, sus datos, el link del formulario y las guías de envia.com.</p></div>
+      <div class="acciones"><button class="boton" id="ch-act">${ic('renovar')} Actualizar</button><button class="boton primario" id="ch-nuevo">${ic('mas')} Nuevo caso</button></div></div>
+    <div id="ch-form"></div>
+    <div class="herramientas"><div class="segmentos" id="ch-f"></div><div class="campo-busqueda">${ic('buscar')}<input id="ch-q" type="search" placeholder="Nombre, pedido o teléfono" value="${h(uiOp.chQ)}"></div></div>
+    <div id="ch-lista" class="pila" style="gap:.6rem"><section class="tarjeta"><div class="vacio">Cargando casos…</div></section></div>`;
+  let D = null;
+  const rol = () => (D && D.usuario && D.usuario.rol) || ajustes.rol;
+  const filtra = (f) => (x) => (f === 'mias' ? !x.terminado && x.resp === rol() : f === 'todos' ? !x.terminado : f === 'vencidos' ? !x.terminado && x.estatus === 'VENCIDO' : x.terminado);
+  const cargar = async () => {
+    try {
+      await leerOp('opPanel', ['panelCasos', []], (d) => {
+        if (d && d.ok === false) throw new Error(d.msg || d.error || 'No se pudo.');
+        D = d;
+        if (rol() === 'Amelia' && uiOp.chF === 'mias' && !D.casos.some(filtra('mias'))) uiOp.chF = 'todos'; // Amelia no tiene pasos propios
+        pinta();
+      });
+    } catch (e) { $('#ch-lista').innerHTML = `<section class="tarjeta"><div class="vacio">${h(e.message)}</div></section>`; }
+  };
+  const pinta = () => {
+    $('#ch-f').innerHTML = [['mias', 'Mis tareas'], ['todos', 'Todos'], ['vencidos', 'Vencidos'], ['fin', 'Terminados']].map(([k, t]) => `<button data-f="${k}" class="${k === uiOp.chF ? 'activo' : ''}">${t} <small>${D.casos.filter(filtra(k)).length}</small></button>`).join('');
+    $$('#ch-f [data-f]').forEach((b) => b.addEventListener('click', () => { uiOp.chF = b.dataset.f; uiOp.chAbierto = ''; pinta(); }));
+    const q = normal(uiOp.chQ);
+    const lista = D.casos.filter(filtra(uiOp.chF)).filter((x) => !q || normal(`${x.cliente} ${x.pedido} ${x.tel}`).includes(q))
+      .sort((a, b) => ((a.estatus === 'VENCIDO' ? 0 : 1) - (b.estatus === 'VENCIDO' ? 0 : 1)) || ((a.limiteMs || 9e15) - (b.limiteMs || 9e15)));
+    const el = $('#ch-lista');
+    if (!lista.length) { el.innerHTML = `<section class="tarjeta"><div class="vacio">${ic('check')}<div>${uiOp.chF === 'mias' ? 'No tienes tareas pendientes.' : 'No hay casos aquí.'}</div></div></section>`; return; }
+    el.innerHTML = '';
+    lista.forEach((x) => el.appendChild(tarjetaChina(x)));
+  };
+  const tarjetaChina = (x) => {
+    const abierto = uiOp.chAbierto === x.pedido, t = document.createElement('section');
+    t.className = 'tarjeta'; t.style.cssText = `padding:.8rem 1rem;${x.estatus === 'VENCIDO' ? 'border-left:4px solid var(--rojo)' : ''}`;
+    t.innerHTML = `<div data-abre style="display:flex;justify-content:space-between;gap:.6rem;cursor:pointer">
+      <div><b>${h(x.cliente || '(sin nombre)')}</b> <small class="tenue">${h(x.pedido)}</small><div class="chico">${x.terminado ? 'Terminado' : h(x.num + ' · ' + x.titulo)}</div>
+        <div style="display:flex;gap:.3rem;flex-wrap:wrap;margin-top:.3rem">${x.prueba ? '<span class="pildora">Prueba</span>' : ''}${x.resp ? `<span class="pildora ${x.resp === rol() ? 'mio' : ''}">Le toca a ${h(NOMBRE_ROL[x.resp] || x.resp)}</span>` : ''}${x.limite && !x.terminado ? `<span class="pildora">Para ${h(x.limite)}</span>` : ''}${x.estatus ? `<span class="pildora ${x.estatus === 'VENCIDO' ? 'rojo' : ''}">${h(x.estatus)}</span>` : ''}</div></div>
+      <span class="tenue">${abierto ? '▲' : '▼'}</span></div>`;
+    $('[data-abre]', t).addEventListener('click', () => { uiOp.chAbierto = abierto ? '' : x.pedido; pinta(); });
+    if (abierto) t.appendChild(detalleChina(x));
+    return t;
+  };
+  const campo = (x, k) => {
+    const d = D.campos[k], w = document.createElement('label'); w.className = 'campo';
+    w.innerHTML = `<span>${h(d.et)}</span>${d.t === 'lista'
+      ? `<select><option value="">—</option>${d.ops.map((o) => `<option value="${h(o)}">${h((d.textos && d.textos[o]) || o)}</option>`).join('')}</select>`
+      : `<input type="${d.t === 'fecha' ? 'datetime-local' : d.t === 'dia' ? 'date' : 'text'}">`}`;
+    const i = $('select, input', w); i.value = x.datos[k] || '';
+    i.addEventListener('change', async () => {
+      const viejo = x.datos[k], repinta = ['docsOk', 'entrega', 'resultado', 'recibe'].includes(k);
+      x.datos[k] = i.value; i.disabled = true;
+      try { const r = await panel('panelGuarda', x.pedido, k, i.value); Object.assign(x, r.caso); toast('Guardado'); if (repinta) pinta(); }
+      catch (e) { x.datos[k] = viejo; i.value = viejo || ''; errorOp(e); } finally { i.disabled = false; }
+    });
+    return w;
+  };
+  const detalleChina = (x) => {
+    const det = document.createElement('div'); det.style.marginTop = '.7rem';
+    if (x.terminado) det.insertAdjacentHTML('beforeend', '<p><b>Este caso ya terminó.</b></p>');
+    else {
+      det.insertAdjacentHTML('beforeend', `<div class="que-hacer" style="margin-bottom:.6rem">${h(x.que)}</div>`);
+      if (x.pideLink) {
+        const lk = document.createElement('div'); lk.className = 'acciones'; lk.style.cssText = 'margin:.5rem 0;flex-wrap:wrap';
+        lk.innerHTML = x.link ? `<input readonly value="${h(x.link)}" style="flex:1;min-width:14rem"><button class="boton chico">${ic('copiar')} Copiar link</button><button class="boton chico fantasma" data-alt title="Link alterno, si el principal no le abre">Alterno</button>` : '<button class="boton chico primario">Crear link del formulario</button>';
+        if (x.link) $('[data-alt]', lk).addEventListener('click', () => copiarAlterno(x.link));
+        $('button', lk).addEventListener('click', async (ev) => {
+          if (x.link) return copiarTexto(x.link, 'Link copiado');
+          const b = ev.currentTarget; b.disabled = true;
+          try { const r = await panel('panelCreaLink', x.pedido); Object.assign(x, r.caso); toast('Link creado'); pinta(); } catch (e) { errorOp(e); b.disabled = false; }
+        });
+        det.appendChild(lk);
+        const so = document.createElement('div'); so.style.margin = '.2rem 0 .6rem';
+        so.innerHTML = `<button class="boton chico">${ic('subir')} Subir formulario original</button> <small class="tenue">Si el cliente mandó el PDF y no se le dio link.</small>`;
+        $('button', so).addEventListener('click', async () => {
+          if (await subirFormularioOriginal({ lee: async (campos) => (await panel('panelFormLee', x.pedido, campos)).prop,
+            guarda: async (d) => { const r = await panel('panelFormGuarda', x.pedido, d.respuestas, d.extras, d.pdf); Object.assign(x, r.caso); } })) { uiOp.chAbierto = ''; pinta(); }
+        });
+        det.appendChild(so);
+      }
+      if (x.sig) det.insertAdjacentHTML('beforeend', `<p class="tenue chico" style="margin:0 0 .6rem">Después de este paso sigue: ${h(x.sig)}</p>`);
+      const req = (D.porPaso[x.paso] || []).filter((k) => (k === 'mens' ? x.datos.entrega === 'Mensajería' : k === 'faltante' ? (x.paso === '3_revisa' && x.datos.docsOk === 'No') || (x.paso === '2_form' && !!x.datos.faltante) : true));
+      if (req.length) { const cr = document.createElement('div'); cr.className = 'rejilla'; cr.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.6rem'; req.forEach((k) => cr.appendChild(campo(x, k))); det.appendChild(cr); }
+      if (x.paso === '9_guia' || x.paso === '18a_guia_regreso') det.appendChild(bloqueGuia(x));
+    }
+    const otros = Object.keys(D.campos).filter((k) => !(D.porPaso[x.paso] || []).includes(k) && k !== 'faltante');
+    const dt = document.createElement('details'); dt.style.margin = '.7rem 0';
+    dt.innerHTML = '<summary style="cursor:pointer">Otros datos del caso</summary>';
+    const co = document.createElement('div'); co.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.6rem;margin-top:.5rem';
+    otros.forEach((k) => co.appendChild(campo(x, k))); dt.appendChild(co); det.appendChild(dt);
+    const acc = document.createElement('div'); acc.className = 'acciones'; acc.style.flexWrap = 'wrap';
+    if (!x.terminado) {
+      if (x.wa) acc.insertAdjacentHTML('beforeend', `<a class="boton" href="${h(urlSegura(x.wa))}" target="_blank" rel="noopener">${ic('chat')} Abrir WhatsApp con el mensaje</a>`);
+      else if (x.waNota) acc.insertAdjacentHTML('beforeend', `<small class="tenue">${h(x.waNota)}</small>`);
+      const b = document.createElement('button'); b.className = 'boton primario'; b.textContent = '✔ Paso terminado';
+      b.addEventListener('click', async () => {
+        if (!segundoToque(b, 'Toca otra vez para confirmar', '✔ Paso terminado')) return;
+        b.disabled = true; b.textContent = 'Avanzando…';
+        try { const r = await panel('panelAvanza', x.pedido, x.paso); Object.assign(x, r.caso); toast(x.terminado ? 'Listo. El caso terminó.' : `Listo. Ahora sigue: ${x.num} · ${x.titulo}`); uiOp.chAbierto = ''; pinta(); }
+        catch (e) { errorOp(e); b.disabled = false; b.classList.remove('peligro'); b.textContent = '✔ Paso terminado'; }
+      });
+      acc.appendChild(b);
+    }
+    const bb = document.createElement('button'); bb.className = 'boton'; bb.textContent = '↩ Regresar al paso anterior';
+    bb.addEventListener('click', async () => {
+      if (!segundoToque(bb, 'Toca otra vez para regresar', '↩ Regresar al paso anterior')) return;
+      bb.disabled = true; bb.textContent = 'Regresando…';
+      try { const r = await panel('panelRetrocede', x.pedido); Object.assign(x, r.caso); toast('Regresó al paso: ' + r.paso); uiOp.chAbierto = ''; pinta(); }
+      catch (e) { errorOp(e); bb.disabled = false; bb.classList.remove('peligro'); bb.textContent = '↩ Regresar al paso anterior'; }
+    });
+    acc.appendChild(bb);
+    const hb = document.createElement('button'); hb.className = 'boton fantasma'; hb.textContent = 'Ver historial';
+    const hl = document.createElement('ul'); hl.className = 'chico'; hl.hidden = true; hl.style.paddingLeft = '1.1rem';
+    hb.addEventListener('click', async () => {
+      if (!hl.hidden) { hl.hidden = true; return; }
+      try { const r = await panel('panelHistorial', x.pedido); hl.innerHTML = (r.historial || []).map((m) => `<li>${h(m.t + ' · ' + m.texto)}</li>`).join('') || '<li>Sin movimientos.</li>'; hl.hidden = false; } catch (e) { errorOp(e); }
+    });
+    acc.appendChild(hb); det.appendChild(acc); det.appendChild(hl);
+    return det;
+  };
+  // Guía con envia.com: 1) ver tarifas (no cobra) 2) elegir 3) generar (descuenta del saldo de envia.com; se confirma con el precio).
+  const bloqueGuia = (x) => {
+    const tipo = x.paso === '9_guia' ? 'ida' : 'regreso', ya = x.datos[tipo === 'ida' ? 'guia' : 'guiaReg'];
+    const m = (x.datos.notas || '').match(new RegExp('Etiqueta guía de ' + tipo + ' \\([^)]*\\): (\\S+)'));
+    const b = document.createElement('section'); b.className = 'tarjeta'; b.style.cssText = 'padding:.8rem 1rem;margin-top:.7rem;background:var(--superficie-2)';
+    b.innerHTML = `<b>Guía de ${tipo} con envia.com</b>
+      <p class="tenue chico" style="margin:.3rem 0">${ya ? `Ya hay una guía anotada: ${h(ya)}. Si generas otra, se cobra otra vez.` : 'Si prefieres otra paquetería, también puedes escribir la guía a mano en los datos. Primero revisa que el domicilio del cliente esté completo (en «Otros datos»).'}</p>
+      ${ya && m ? `<a class="boton chico" href="${h(urlSegura(m[1]))}" target="_blank" rel="noopener">Abrir la etiqueta (PDF)</a>` : ''}
+      <div class="acciones" style="margin-top:.5rem"><button class="boton primario chico" data-tar>${ya ? 'Ver tarifas para otra guía' : 'Ver tarifas'}</button></div><div data-ops style="margin-top:.5rem"></div>`;
+    const bt = $('[data-tar]', b), ops = $('[data-ops]', b);
+    bt.addEventListener('click', async () => {
+      bt.disabled = true; bt.textContent = 'Consultando tarifas…'; ops.innerHTML = '';
+      let r;
+      try { r = await panel('panelCotiza', x.pedido); } catch (e) { errorOp(e); bt.disabled = false; bt.textContent = 'Ver tarifas'; return; }
+      bt.disabled = false; bt.textContent = 'Ver tarifas de nuevo';
+      ops.innerHTML = `${r.prueba ? '<p><span class="pildora">CUENTA DE PRUEBAS: no se cobra</span></p>' : ''}<p class="tenue chico" style="margin:0 0 .3rem">Tarifas, de la más barata. Elige una:</p>
+        <div class="acciones" style="flex-wrap:wrap">${r.opciones.map((o, i) => `<button class="boton chico" data-op="${i}">${h(o.etiqueta)}</button>`).join('')}</div>`;
+      $$('[data-op]', ops).forEach((ob) => ob.addEventListener('click', async () => {
+        const i = +ob.dataset.op, o = r.opciones[i];
+        const ok = await confirmarLista({ titulo: `Generar la guía de ${tipo}`, lineas: [o.etiqueta, `Pedido ${x.pedido} · ${x.cliente}`], nota: r.prueba ? 'Cuenta de pruebas: no se cobra.' : `Se cobra $${Number(o.precio).toFixed(2)} de tu saldo de envia.com.${ya ? ' Ya hay una guía anotada: esta sería otra.' : ''}`, boton: r.prueba ? 'Generar guía' : `Generar y cobrar $${Number(o.precio).toFixed(2)}`, peligro: !r.prueba });
+        if (!ok) return;
+        $$('[data-op]', ops).forEach((q) => { q.disabled = true; }); ob.textContent = 'Generando la guía…';
+        try { const z = await panel('panelGenera', x.pedido, i, o.carrier, o.service, !!ya); Object.assign(x, z.caso); toast('Guía generada: ' + z.guia); pinta(); }
+        catch (e) { errorOp(e); $$('[data-op]', ops).forEach((q) => { q.disabled = false; }); ob.textContent = o.etiqueta; }
+      }));
+    });
+    return b;
+  };
+  $('#ch-q').addEventListener('input', (e) => { uiOp.chQ = e.target.value; if (D) pinta(); });
+  $('#ch-act').addEventListener('click', () => { toast('Actualizando…'); cargar(); });
+  $('#ch-nuevo').addEventListener('click', () => {
+    const f = $('#ch-form');
+    if (f.innerHTML) { f.innerHTML = ''; return; }
+    f.innerHTML = `<section class="tarjeta" style="padding:1rem;margin-bottom:.8rem"><form id="ch-nf" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.6rem;align-items:end">
+      <label class="campo"><span>Pedido</span><input name="p" placeholder="S02693" required></label><label class="campo"><span>Nombre del cliente</span><input name="n" placeholder="Nombre completo" required></label>
+      <label class="campo"><span>WhatsApp del cliente</span><input name="t" placeholder="10 dígitos"></label><button class="boton primario">Crear caso</button></form></section>`;
+    $('#ch-nf').addEventListener('submit', async (e) => {
+      e.preventDefault(); const fm = e.target, b = $('button', fm); b.disabled = true; b.textContent = 'Creando…';
+      try { const r = await panel('panelNuevo', fm.p.value.trim(), fm.n.value.trim(), fm.t.value.trim()); toast('Caso creado'); f.innerHTML = ''; D.casos.push(r.caso); uiOp.chF = 'todos'; pinta(); }
+      catch (err) { errorOp(err); b.disabled = false; b.textContent = 'Crear caso'; }
+    });
+  });
+  cargar();
+}
+
+// Fichas: clientes que ya enviaron su formulario (opClientes) y la ficha completa de cada uno.
+async function vistaFichas() {
+  titulo(['Fichas']);
+  main().innerHTML = `
+    <div class="pagina-cab"><div><h1>Fichas de clientes</h1><p>Quienes ya enviaron su formulario, los más nuevos primero (máximo 40). Abre una ficha para ver y copiar sus respuestas, sus trámites, casos, links, carpetas y archivos.</p></div></div>
+    <div class="herramientas"><div class="campo-busqueda">${ic('buscar')}<input id="fi-q" type="search" placeholder="Nombre, país o trámite" value="${h(uiOp.fichaQ)}"></div></div>
+    <section class="tarjeta" id="fi-l"><div class="vacio">Cargando…</div></section>`;
+  const cargar = async () => {
+    try { await leerOp('opClientes', [uiOp.fichaQ], pintaL); } catch (e) { $('#fi-l').innerHTML = `<div class="vacio">${h(e.message)}</div>`; }
+  };
+  const pintaL = (l) => {
+    $('#fi-l').innerHTML = l.length ? tablaAdm(['Persona', 'Trámite', 'Link'], l.map((x) => `<tr><td><a href="#ficha/${h(x.token)}"><b>${h(x.nombre || '(sin nombre)')}</b></a>${x.contacto ? ` <small class="tenue">(${h(textoContacto(x.contacto))})</small>` : ''}${x.grupo ? `<br>${chipGrupo(x.grupo)}` : ''}${x.aut ? `<br><small class="tenue">${h(x.aut)}</small>` : ''}</td><td>${h(x.pais)}${x.tipo ? ' · ' + h(x.tipo) : ''}</td><td>${pildoraEstadoLink(x.estado || '—')}</td></tr>`))
+      : `<div class="vacio">${uiOp.fichaQ ? 'Nadie con esa búsqueda.' : 'Todavía nadie ha enviado su formulario.'}</div>`;
+  };
+  let espera;
+  $('#fi-q').addEventListener('input', (e) => { uiOp.fichaQ = e.target.value; clearTimeout(espera); espera = setTimeout(cargar, 400); });
+  cargar();
+}
+
+/** Contacto de un solicitante: quién nos escribe cuando no es la persona del trámite. Se edita aquí y lo ven Trámites, Seguimiento y Casos. */
+async function pintaContacto(caja, nombre) {
+  await cargaContactos();
+  const c = contactoDe(nombre), otros = solicitantesDe(nombre);
+  caja.innerHTML = `<section class="tarjeta" style="padding:.6rem 1rem;margin-bottom:.7rem">
+    <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;justify-content:space-between">
+      <div class="chico"><b>Contacto</b> ${c ? `<a href="${h(hrefPersona(c.contacto))}">${h(c.contacto)}</a>${c.parentesco ? ' · ' + h(c.parentesco) : ''}${c.origen === 'Formulario' ? ' <small class="tenue">(lo puso el cliente en el formulario)</small>' : ''}` : '<span class="tenue">Es quien nos escribe (sin otro contacto)</span>'}</div>
+      <div class="acciones">${c && c.whatsapp ? `<a class="boton chico" target="_blank" rel="noopener" href="${linkWhatsApp(c.whatsapp)}">${ic('chat')} ${h(c.whatsapp)}</a>` : ''}<button class="boton chico fantasma" id="ct-edita">${c ? 'Cambiar contacto' : 'Agregar contacto'}</button></div></div>
+    ${otros.length ? `<div class="chico" style="margin-top:.4rem"><b>Es el contacto de:</b> ${otros.map((o) => `<a href="${h(hrefPersona(o))}">${h(o)}</a>`).join(' · ')}</div>` : ''}</section>`;
+  $('#ct-edita', caja).addEventListener('click', async () => {
+    const d = await abrirDialogo(`
+      <form id="f-ct"><div class="dialogo-cab"><h2>Contacto de ${h(nombre)}</h2><p>Quien nos escribe cuando no es la misma persona a la que se le hace el trámite (hijo, mamá o papá, un grupo…). Los recordatorios y mensajes van a su WhatsApp.</p></div>
+      <div class="dialogo-cuerpo pila" style="padding:0 1.2rem;gap:.6rem">
+        <label class="campo"><span>Nombre del contacto</span><input name="contacto" maxlength="160" autocomplete="off" value="${h(c ? c.contacto : '')}"></label>
+        <label class="campo"><span>WhatsApp del contacto</span><input name="whatsapp" type="tel" inputmode="tel" maxlength="40" value="${h(c ? c.whatsapp : '')}" placeholder="10 dígitos"></label>
+        <label class="campo"><span>Parentesco</span><input name="parentesco" maxlength="60" value="${h(c ? c.parentesco : '')}" placeholder="hijo, madre, padre, esposa, amigo…"></label>
+        <p class="tenue chico" style="margin:0">Si el contacto también es solicitante, escribe su nombre completo igual que en Trámites: así se ven juntos.</p>
+      </div>
+      <div class="dialogo-pie">${c ? '<button type="button" class="boton fantasma" data-quitar>Quitar contacto</button>' : ''}<button type="button" class="boton fantasma" data-cerrar>Cancelar</button><button class="boton primario">Guardar</button></div></form>`,
+    (dlg, cerrar) => {
+      const f = $('#f-ct', dlg);
+      const guarda = async (vacio) => {
+        const b = $('.dialogo-pie .primario', dlg); b.disabled = true;
+        try { await Datos.contactoGuardar({ solicitante: nombre, contacto: vacio ? '' : f.contacto.value, whatsapp: f.whatsapp.value, parentesco: f.parentesco.value }); toast(vacio ? 'Contacto quitado' : 'Contacto guardado'); cerrar(true); }
+        catch (e) { errorOp(e); b.disabled = false; }
+      };
+      f.addEventListener('submit', (e) => { e.preventDefault(); if (!f.contacto.value.trim()) return toast('Escribe el nombre del contacto', 'error'); guarda(false); });
+      $('[data-quitar]', dlg)?.addEventListener('click', () => guarda(true));
+    });
+    if (d) pintaContacto(caja, nombre);
+  });
+}
+
+async function vistaFicha(token, ajustes) {
+  const porNombre = String(token || '').startsWith('n:'); // abierta desde Trámites, Links…: puede no tener formulario
+  titulo(['Fichas', '#fichas'], ['Ficha']);
+  main().innerHTML = `<section class="tarjeta"><div class="vacio">Cargando la ficha…</div></section>`;
+  let f;
+  // El perfil (trámites, casos, links…) tarda varios segundos en el servidor: se pide al mismo tiempo que la ficha, no después.
+  // Si el nombre ya se conoce por lo guardado (Links o Fichas), arranca de inmediato; si no, arranca al llegar la ficha.
+  let perfil = null, perfilDe = '';
+  const pidePerfil = (nombre) => { const p = Datos.operacion('opPerfil', nombre); perfil = p; perfilDe = nombre; p.catch(() => { if (perfil === p) perfil = null; }); return p; };
+  if (porNombre) f = { nombre: token.slice(2), pais: '', tipo: '', carpeta: '', formulario: '', secciones: [] };
+  else try {
+    const g = Datos.operacionGuardada('opEnlaces');
+    const previo = g && (g.data.find((x) => x.token === token) || {}).nombre;
+    const fichaP = Datos.operacion('opFicha', token);
+    if (previo) pidePerfil(previo);
+    f = await fichaP;
+  } catch (e) { main().innerHTML = `<section class="tarjeta"><div class="vacio">${h(e.message)}<div><a href="#fichas">Volver a Fichas</a></div></div></section>`; return; }
+  titulo(['Fichas', '#fichas'], [f.nombre || 'Ficha']);
+  const textoSec = (s) => s.titulo + '\n' + s.campos.map((c) => `${c.label}: ${c.textos.join(' · ')}`).join('\n');
+  main().innerHTML = `
+    <div class="pagina-cab"><div><h1>${h(f.nombre || '(sin nombre)')}</h1><p>${porNombre ? 'Todo lo de esta persona' : h(f.pais) + (f.tipo ? ' · ' + h(f.tipo) : '')}</p></div>
+      <div class="acciones"><button class="boton primario" id="fi-nuevo-caso">${ic('mas')} Nuevo caso</button>${f.carpeta ? `<a class="boton" href="${h(urlSegura(f.carpeta))}" target="_blank" rel="noopener">Carpeta de Drive</a>` : ''}${f.formulario ? `<button class="boton" id="fi-link">${ic('copiar')} Link del formulario</button><button class="boton" id="fi-alt" title="Si el principal no le abre">Link alterno</button>` : ''}</div></div>
+    <div class="herramientas"><div class="segmentos" id="fi-tabs">${porNombre ? '' : '<button data-t="resp">Respuestas</button>'}<button data-t="todo">Todo de la persona</button><button data-t="arch">Archivos</button><button data-t="hist">Historial</button></div></div>
+    <div id="fi-ct"></div>
+    <div id="fi-id"></div>
+    <div id="fi-c"></div>`;
+  pintaContacto($('#fi-ct'), f.nombre);
+  $('#fi-nuevo-caso').addEventListener('click', async () => {
+    const ct = contactoDe(f.nombre); const pre = { cliente: f.nombre, whatsapp: (ct && ct.whatsapp) || '' };
+    try { // link y carpeta que ya tiene (activos); si el perfil falla, se abre igual sin ellos
+      const p = await lPerfil(); const g = Datos.operacionGuardada('opEnlaces'); const en = g ? g.data : await Datos.operacion('opEnlaces');
+      pre.links = p.links.filter((l) => l.estado === 'Activo').map((l) => ({ pais: l.pais, url: (en.find((x) => x.token === l.token) || {}).link })).filter((x) => urlSegura(x.url));
+      pre.carpetas = p.carpetas.map((k) => ({ etiqueta: k.etiqueta, url: k.url }));
+    } catch (e) { /* sin prellenado */ }
+    nuevoCaso(pre);
+  });
+  $('#fi-alt')?.addEventListener('click', () => copiarAlterno(f.formulario));
+  $('#fi-link')?.addEventListener('click', () => copiarTexto(f.formulario, 'Link copiado'));
+  const lPerfil = () => (perfil && perfilDe === f.nombre ? perfil : pidePerfil(f.nombre));
+  const c = $('#fi-c');
+  /** «ID / correo» siempre a la vista: mismo dato y misma ruta de guardado (opTramitesGuardaLote) que en Trámites. */
+  const pintaId = async () => {
+    const bar = $('#fi-id');
+    try {
+      const p = await lPerfil();
+      if (!p.tramites.length) { bar.innerHTML = ''; return; }
+      bar.innerHTML = `<section class="tarjeta" style="padding:.6rem 1rem;margin-bottom:.7rem">${p.tramites.map((t, i) => `<label style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.2rem 0"><b class="chico" style="min-width:9rem">ID / correo${p.tramites.length > 1 ? ' · ' + h(t.pais || 'Sin país') : ''}</b><input type="text" data-fh="${i}" value="${h(t.id || '')}" maxlength="200" placeholder="ID o correo" aria-label="ID / correo" autocomplete="off" style="flex:1;min-width:11rem"></label>`).join('')}</section>`;
+      $$('[data-fh]', bar).forEach((el) => el.addEventListener('blur', async () => {
+        const t = p.tramites[el.dataset.fh]; const valor = el.value.trim(); const antes = t.id || '';
+        if (valor === antes) return;
+        el.disabled = true;
+        try { await guardaTramite({ fila: t.fila, nombre: f.nombre, pais: t.pais, antes }, 'id', valor); t.id = valor; toast('Guardado'); }
+        catch (e) { errorOp(e); if ('actual' in e) t.id = e.actual; el.value = t.id || ''; }
+        finally { el.disabled = false; }
+      }));
+    } catch (e) { bar.innerHTML = ''; }
+  };
+  const tabs = {
+    resp: async () => {
+      c.innerHTML = f.secciones.map((s, i) => `<section class="tarjeta" style="padding:.8rem 1rem;margin-bottom:.7rem">
+        <div style="display:flex;justify-content:space-between;gap:.6rem;align-items:center"><b>${h(s.titulo)}</b><button class="boton chico fantasma" data-sec="${i}">${ic('copiar')} Copiar sección</button></div>
+        ${s.campos.map((k) => `<div style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:baseline;padding:.35rem 0;border-bottom:1px solid var(--linea)"><span class="tenue chico" style="min-width:12rem;flex:1">${h(k.label)}</span>
+          <span style="flex:2;min-width:0;display:flex;gap:.3rem;flex-wrap:wrap">${(k.partes || k.valores).length ? (k.partes || k.valores).map((v) => `<button class="boton chico fantasma resp-v" data-v="${h(v)}" title="Copiar">${h(v)}</button>`).join('') : '<span class="tenue">—</span>'}</span></div>`).join('')}</section>`).join('') || '<section class="tarjeta"><div class="vacio">Sin respuestas.</div></section>';
+      $$('[data-v]', c).forEach((b) => b.addEventListener('click', () => copiarTexto(b.dataset.v)));
+      $$('[data-sec]', c).forEach((b) => b.addEventListener('click', () => copiarTexto(textoSec(f.secciones[b.dataset.sec]), 'Sección copiada')));
+    },
+    todo: async () => {
+      const p = await lPerfil();
+      let enlaces = [];
+      try { const x = Datos.operacionGuardada('opEnlaces'); enlaces = x ? x.data : await Datos.operacion('opEnlaces'); } catch (e) { /* sin links: no salen los botones de copiar */ }
+      const enlaceDe = (tk) => enlaces.find((x) => x.token === tk) || {};
+      const suyos = (await Datos.listar('casos')).filter((k) => normal(String(k.cliente).replace(/\s*\(persona.*\)$/, '')) === normal(f.nombre));
+      const ctF = contactoDe(f.nombre);
+      const tels = [...new Set((ctF && ctF.whatsapp ? [ctF.whatsapp] : []).concat(suyos.map((k) => k.whatsapp).filter(Boolean)))];
+      const paises = [...new Set(p.tramites.map((t) => t.pais))];
+      const admin = esAdmin(ajustes && ajustes.rol);
+      const bloque = (t, html) => `<section class="tarjeta" style="padding:.8rem 1rem;margin-bottom:.7rem"><b>${t}</b>${html}</section>`;
+      const filaTram = (t, i) => `<tr><td>${h(t.pais || 'Sin país')}${t.grupo ? `<br>${chipGrupo(t.grupo)} <a class="boton chico fantasma" href="#tramites/${h(encodeURIComponent(t.grupo))}">Ver grupo</a>` : ''}</td>
+        <td><select data-fe="${i}" aria-label="Estatus" style="width:auto">${ESTATUS_OP.concat(ESTATUS_OP.includes(t.estatus) ? [] : [t.estatus]).map((e) => `<option ${e === t.estatus ? 'selected' : ''}>${h(e)}</option>`).join('')}</select></td>
+        <td class="ancha"><input type="text" data-fi="${i}" value="${h(t.id || '')}" maxlength="200" placeholder="ID o correo" aria-label="ID / correo" autocomplete="off" style="width:100%;min-width:7rem"></td>
+        <td class="ancha"><textarea data-fn="${i}" rows="2" maxlength="2000" aria-label="Notas" style="width:100%;min-width:8rem">${h(t.notas || '')}</textarea></td></tr>`;
+      c.innerHTML = bloque('Trámites', p.tramites.length ? tablaAdm(['País', 'Estatus', 'ID / correo', 'Notas'], p.tramites.map(filaTram)) : '<p class="tenue chico">Esta persona no está en Trámites.</p>')
+        + bloque('WhatsApp / teléfono', tels.length ? `<div class="acciones" style="flex-wrap:wrap;margin-top:.4rem">${tels.map((t, i) => `<a class="boton chico" target="_blank" rel="noopener" href="${linkWhatsApp(t)}">${ic('chat')} ${h(t)}${ctF && ctF.whatsapp && i === 0 ? ' · ' + h(ctF.contacto) : ''}</a>`).join('')}</div>` : '<p class="tenue chico">Sin teléfono en sus casos.</p>')
+        + bloque('Casos', (p.casos.length ? p.casos.map((k) => `<div style="padding:.4rem 0;border-bottom:1px solid var(--linea)"><b>${h(k.tablero)}</b> <small class="tenue">${k.app ? `<a href="#caso/${h(k.id)}">${h(k.id)}</a>` : h(k.id)}${k.tipo ? ' · ' + h(k.tipo) : ''}${k.creado ? ' · creado ' + h(k.creado) : ''}</small><div class="chico">${h(k.paso)}${k.resultado ? ' · ' + h(k.resultado) : ''}</div>${(k.citas || []).length ? `<div class="chico tenue">${k.citas.map(h).join(' · ')}</div>` : ''}${k.notas ? `<div class="chico tenue">${h(k.notas)}</div>` : ''}</div>`).join('') : '<p class="tenue chico">Sin casos.</p>') + '<div class="acciones" style="margin-top:.5rem"><button type="button" class="boton chico" data-nc>Iniciar caso nuevo</button></div>')
+        + bloque('Links', p.links.length ? tablaAdm(['Trámite', 'Creado', 'Estado', 'Formulario'], p.links.map((l) => { const e = enlaceDe(l.token); return `<tr><td>${h(l.pais)}${l.tipo ? ' · ' + h(l.tipo) : ''}${admin && e.aut ? `<br><small class="tenue">${h(e.aut)}</small>` : ''}</td><td>${h(l.creado)}</td><td>${pildoraEstadoLink(l.estado || '—')}</td><td><div class="acciones" style="flex-wrap:wrap">${l.formulario ? (l.token === token ? 'Esta ficha' : `<a class="boton chico fantasma" href="#ficha/${h(l.token)}">Ver respuestas</a>`) : '<small class="tenue">Sin enviar</small>'}${e.link ? `<button class="boton chico" data-cl="${h(e.link)}">${ic('copiar')} Link</button>` : ''}${e.gl ? `<button class="boton chico" data-cg="${h(e.gl)}">${ic('personas')} Link del grupo</button>` : ''}</div></td></tr>`; })) : '<p class="tenue chico">Sin links.</p>')
+        + bloque('Carpetas de Drive', ((p.carpetas.length || p.posibles.length) ? `<div class="acciones" style="flex-wrap:wrap;margin-top:.4rem">${p.carpetas.map((k) => `<a class="boton chico" href="${h(urlSegura(k.url))}" target="_blank" rel="noopener">${h(k.etiqueta || 'Carpeta')}</a>`).join('')}${p.posibles.map((k) => `<a class="boton chico fantasma" href="${h(urlSegura(k.url))}" target="_blank" rel="noopener" title="Encontrada por nombre, sin vincular">Sin vincular · ${h(k.etiqueta)}</a>`).join('')}</div>` : '<p class="tenue chico">Sin carpetas.</p>')
+          + (admin && p.carpetas.length && paises.length ? `<div class="acciones" style="flex-wrap:wrap;margin-top:.5rem">${paises.map((x, i) => `<button class="boton chico fantasma" data-rc="${i}" title="Quita las carpetas que ya no existen">Revisar carpetas${paises.length > 1 ? ' · ' + h(x) : ''}</button>`).join('')}</div>` : ''));
+      const guarda = async (t, campo, el) => {
+        const valor = el.value.trim(); const antes = t[campo] || '';
+        if (valor === antes) return;
+        el.disabled = true;
+        try { await guardaTramite({ fila: t.fila, nombre: f.nombre, pais: t.pais, antes }, campo, valor); t[campo] = valor; toast('Guardado'); }
+        catch (e) { errorOp(e); if ('actual' in e) t[campo] = e.actual; el.value = t[campo] || ''; }
+        finally { el.disabled = false; }
+      };
+      $$('[data-fe]', c).forEach((el) => el.addEventListener('change', () => guarda(p.tramites[el.dataset.fe], 'estatus', el)));
+      $$('[data-fi]', c).forEach((el) => el.addEventListener('blur', () => guarda(p.tramites[el.dataset.fi], 'id', el)));
+      $$('[data-fn]', c).forEach((el) => el.addEventListener('blur', () => guarda(p.tramites[el.dataset.fn], 'notas', el)));
+      $$('[data-cl]', c).forEach((b) => b.addEventListener('click', () => copiarTexto(b.dataset.cl, 'Link copiado')));
+      $$('[data-nc]', c).forEach((b) => b.addEventListener('click', () => $('#fi-nuevo-caso').click()));
+      $$('[data-cg]', c).forEach((b) => b.addEventListener('click', () => copiarTexto(b.dataset.cg, 'Link del grupo copiado')));
+      $$('[data-rc]', c).forEach((b) => b.addEventListener('click', () => revisarCarpetasPersona({ nombre: f.nombre, pais: paises[b.dataset.rc] }, () => { perfil = null; abre('todo'); })));
+    },
+    arch: async () => {
+      c.innerHTML = '<section class="tarjeta"><div class="vacio">Leyendo las carpetas en Drive…</div></section>';
+      const r = await Datos.operacion('opArchivos', f.nombre);
+      c.innerHTML = (r.carpetas || []).map((k) => `<section class="tarjeta" style="padding:.8rem 1rem;margin-bottom:.7rem"><div style="display:flex;justify-content:space-between;gap:.6rem"><b>${h(k.etiqueta)}${k.nombre ? ` <small class="tenue">${h(k.nombre)}</small>` : ''}</b><a href="${h(urlSegura(k.url))}" target="_blank" rel="noopener">Abrir en Drive</a></div>
+        ${k.error ? `<p class="tenue chico">${h(k.error)}</p>` : k.archivos.length ? `<ul class="chico" style="margin:.4rem 0 0;padding-left:1.1rem">${k.archivos.map((a) => `<li><a href="${h(urlSegura(a.url))}" target="_blank" rel="noopener">${h(a.n)}</a> <small class="tenue">${h(a.f)}</small></li>`).join('')}</ul>${k.mas ? '<p class="tenue chico">Hay más archivos; ábrela en Drive.</p>' : ''}` : '<p class="tenue chico">Carpeta vacía.</p>'}</section>`).join('') || '<section class="tarjeta"><div class="vacio">Esta persona no tiene carpetas.</div></section>';
+    },
+    hist: async () => {
+      const p = await lPerfil();
+      const r = await Datos.operacion('opHistorial', { nombre: f.nombre, pais: f.pais, ids: p.casos.map((k) => k.id) });
+      c.innerHTML = `<section class="tarjeta" style="padding:.8rem 1rem">${(r.lista || []).length ? `<ul class="chico" style="margin:0;padding-left:1.1rem">${r.lista.map((m) => `<li>${h(m.f + ' · ' + m.t)}</li>`).join('')}</ul>` : '<div class="vacio">Sin movimientos.</div>'}</section>`;
+    },
+  };
+  const abre = async (t) => {
+    $$('#fi-tabs [data-t]').forEach((b) => b.classList.toggle('activo', b.dataset.t === t));
+    pintaId();
+    try { await tabs[t](); } catch (e) { c.innerHTML = `<section class="tarjeta"><div class="vacio">${h(e.message)}</div></section>`; }
+  };
+  $$('#fi-tabs [data-t]').forEach((b) => b.addEventListener('click', () => abre(b.dataset.t)));
+  abre(porNombre ? 'todo' : 'resp');
+}
+
+Object.assign(rutas, { links: vistaLinks, tramites: vistaTramites, seguimiento: vistaSeguimiento, administracion: vistaAdministracion, china: vistaChina, fichas: vistaFichas, ficha: vistaFicha });
