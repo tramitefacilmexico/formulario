@@ -865,7 +865,7 @@ function arranca() {
   function llama(fn, args) {
     var ctl = window.AbortController ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 120000);
-    return fetch(fn === 'pdfFicha' ? API.replace('/formulario', '/ficha') : (fn === 'firma' || fn === 'subido') ? API.replace('/formulario', '/subida') : API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8', 'Authorization': CAB.Authorization, 'apikey': CAB.apikey }, body: JSON.stringify({ fn: fn, args: args }), signal: ctl ? ctl.signal : undefined })
+    return fetch(fn === 'pdfFicha' ? API.replace('/formulario', '/ficha') : fn === 'crearPersonas' ? API.replace('/formulario', '/pedido') : (fn === 'firma' || fn === 'subido') ? API.replace('/formulario', '/subida') : API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8', 'Authorization': CAB.Authorization, 'apikey': CAB.apikey }, body: JSON.stringify({ fn: fn, args: args }), signal: ctl ? ctl.signal : undefined })
       .then(function (r) { clearTimeout(timer); return r.json(); })
       .then(function (j) { if (!j.ok) throw new Error(j.error || 'Error desconocido'); return j.data; })
       .catch(function (e) {
@@ -1514,8 +1514,19 @@ function arranca() {
   function carga(intento) {
     var ctl = window.AbortController ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, [15000, 20000, 25000, 30000, 30000][intento - 1] || 30000);   // Apps Script en frío tarda; abortar a los 8 s cancelaba una respuesta que ya venía en camino
-    fetch(API + '?api=1&' + consulta, ctl ? { signal: ctl.signal, headers: CAB } : { headers: CAB })
+    var baseApi = porPedido ? API.replace('/formulario', '/pedido') : API;   // links por pedido/grupo (?o=&k=): los atiende la función «pedido»
+    fetch(baseApi + '?api=1&' + consulta, ctl ? { signal: ctl.signal, headers: CAB } : { headers: CAB })
       .then(function (r) { return r.json(); })
+      .then(function (j) {
+        // persona elegida (o única) del pedido: «pedido» devuelve su token y el formulario se pide a «formulario»
+        if (j && j.ok && j.data && j.data.paso === 'persona') {
+          var meta = j.data;
+          return fetch(API + '?api=1&t=' + encodeURIComponent(meta.token), ctl ? { signal: ctl.signal, headers: CAB } : { headers: CAB })
+            .then(function (r) { return r.json(); })
+            .then(function (j2) { if (j2 && j2.ok && j2.data) { j2.data.total = meta.total; j2.data.n = meta.n; } return j2; });
+        }
+        return j;
+      })
       .then(function (j) {
         clearTimeout(timer);
         if (!j.ok) { msg(j.error || 'Este link no es válido. Pide uno nuevo por WhatsApp.'); return; }
