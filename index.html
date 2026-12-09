@@ -1229,6 +1229,8 @@ function arranca() {
     if (DATA.estatus) { var estBox = estatusEl(DATA.estatus); estBox.style.marginTop = '12px'; card.appendChild(estBox); }
     card.appendChild(h('p', { class: 'ayuda', text: 'Aquí puedes subir los documentos que falten o enviarnos otros que quieras agregar. No tienes que llenar nada otra vez.' }));
     var grupos = [];
+    var motivosPrevios = {}, sinPrev = String((DATA.resp || {}).sinArchivos || '');
+    sinPrev.split('\n').forEach(function (ln) { var k = ln.indexOf(': '); if (k > 0) motivosPrevios[ln.slice(0, k)] = ln.slice(k + 2); });
     (DATA.docs || []).forEach(function (d) {
       var sel = selector();
       var lab = h('label', { class: 'l', text: d.label + ' ' });
@@ -1236,8 +1238,15 @@ function arranca() {
       var w = h('div', { class: 'f' }, [lab]);
       if (d.help) w.appendChild(h('div', { class: 'help', text: d.help }));
       w.appendChild(sel.el);
+      var g = { id: d.id, label: d.label, sel: sel };
+      if (!d.subido && d.req) {   // siempre visible: si no lo va a subir, cuenta por qué (se guarda con las respuestas)
+        g.ta = h('textarea', { 'aria-label': 'Motivo: ' + d.label });
+        g.ta.value = motivosPrevios[d.label] || '';
+        w.appendChild(h('div', { class: 'help', text: '¿Por qué no lo subes? (si no puedes subirlo ahora)' }));
+        w.appendChild(g.ta);
+      }
       card.appendChild(w);
-      grupos.push({ id: d.id, label: d.label, sel: sel });
+      grupos.push(g);
     });
     // otros documentos
     var selOtros = selector();
@@ -1267,7 +1276,11 @@ function arranca() {
         var b = h('button', { class: 'send', type: 'button', text: 'Entendido' }); b.addEventListener('click', cierra);
         overlay(h('div', {}, [h('h2', { text: t }), h('p', { text: txt }), b]));
       };
-      if (!envios.length && !desc) { avisa('Elige un archivo', 'Elige al menos un archivo para enviar.'); return; }
+      // motivos de los documentos que no sube (solo de los que siguen sin archivo ni recibido)
+      var motivos = grupos.filter(function (g) { return g.ta && !g.sel.files.length && g.ta.value.trim(); })
+        .map(function (g) { return g.label + ': ' + g.ta.value.trim().replace(/\s*\n+\s*/g, ' '); }).join('\n');
+      var cambioMotivos = motivos !== sinPrev.trim() && grupos.some(function (g) { return g.ta; });
+      if (!envios.length && !desc && !cambioMotivos) { avisa('Elige un archivo', 'Elige al menos un archivo, o escribe por qué no puedes subir un documento.'); return; }
       if (selOtros.files.length && !desc) {
         wOtros.classList.add('bad'); msgOtros.textContent = 'Cuéntanos qué documentos son';
         wOtros.scrollIntoView({ block: 'center' }); return;
@@ -1276,7 +1289,9 @@ function arranca() {
       overlay(h('div', {}, [h('h2', { text: 'Enviando' }), txt, h('div', { class: 'pb' }, [barra]), h('p', { class: 'help', text: 'No cierres esta ventana.' })]));
       var total = envios.length + 2, hechos = 0;
       function avance() { hechos++; barra.style.width = Math.round(hechos * 100 / total) + '%'; }
-      (desc ? run('masDocumentos', DATA.token, desc) : Promise.resolve()).then(function () {
+      (cambioMotivos ? run('corregir', DATA.token, { sinArchivos: motivos }) : Promise.resolve()).then(function () {
+        return desc ? run('masDocumentos', DATA.token, desc) : null;
+      }).then(function () {
         avance();
         var n = 0;
         return subeTodo(envios, function () { n++; txt.textContent = 'Subiendo documentos (' + n + ' de ' + envios.length + ')…'; avance(); });
