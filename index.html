@@ -271,6 +271,7 @@ function arranca() {
   var idsSub = new Map();   // identificador de cada archivo para que un reintento no lo duplique en Drive
   var yaSubidos = [];   // archivos que ya se subieron (si el envío falla y se reintenta, no se vuelven a subir)
   var cur = 0, visSecs = [];   // formulario por pasos: una sección a la vez (cur = posición en las secciones visibles)
+  var quiereDocs = false;   // en corrección, marcó también «Documentos»: al guardar se le lleva a subirlos
   var modoCorregir = false, solo = {};   // corrección: solo se muestran las secciones elegidas (solo[id] = true)
 
   function build() {
@@ -989,7 +990,12 @@ function arranca() {
         } else {
           kids.push(h('p', { text: 'Revisaremos tu información y te avisaremos por WhatsApp si hace falta algo más. Ya puedes cerrar esta ventana.' }));
         }
-        kids.push(botonesFin(faltan));
+        if (quiereDocs) {   // marcó «Documentos»: tras guardar, a la pantalla de subir documentos
+          var bd = h('button', { class: 'send', type: 'button', text: 'Subir o cambiar documentos' });
+          bd.addEventListener('click', function () { location.reload(); });
+          kids.push(h('p', { text: 'Ahora puedes subir o cambiar tus documentos.' }));
+          kids.push(bd);
+        } else kids.push(botonesFin(faltan));
         overlay(h('div', {}, kids));
         run('pdfFicha', DATA.token).catch(function () {});   // el PDF se rehace aparte, sin hacer esperar al cliente
       })
@@ -1331,7 +1337,7 @@ function arranca() {
       if (!cajas.some(function (c) { return c.cb.checked; })) { fila.classList.add('bad'); return; }
       var soloDocs = cajas.every(function (c) { return c.id === 'archivos' || !c.cb.checked; });
       if (soloDocs) { location.reload(); return; }   // solo documentos: pantalla de subir documentos
-      cajas.forEach(function (c) { solo[c.id] = c.id !== 'archivos' && c.cb.checked; });
+      cajas.forEach(function (c) { solo[c.id] = c.id !== 'archivos' && c.cb.checked; if (c.id === 'archivos') quiereDocs = c.cb.checked; });
       card.style.display = 'none';
       $('.bar').style.display = '';
       $('#send').textContent = 'Guardar cambios';
