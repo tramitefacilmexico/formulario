@@ -669,6 +669,7 @@ function arranca() {
   function escD(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   function fechaEs(iso) { var p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : ''; }
   function fechaZh(iso) { var p = String(iso || '').split('-'); return p.length === 3 ? p[0] + '年' + Number(p[1]) + '月' + Number(p[2]) + '日' : ''; }
+  function nombreDeA(a) { a = a || {}; return (String(a.nombre || '') + ' ' + String(a.apellidos || '')).replace(/\s+/g, ' ').trim(); }
   function sub(s) { return '<u>&nbsp;' + escD(s) + '&nbsp;</u>'; }
   function paginaDoc(zhTitulo, zh, esTitulo, es) {
     return '<section class="pg"><h1 class="zh">' + zhTitulo + '</h1><p class="zh">' + zh + '</p><p class="firma zh">声明人签名：<span></span></p><p class="firma zh">日　　期：<span></span></p>' +
@@ -681,9 +682,9 @@ function arranca() {
       var p = 'tramo' + k, o = a[p + '_origen'], d = a[p + '_destino'], m = a[p + '_medio'], f = a[p + '_salida'];
       if (!String(o || '').trim() || !String(d || '').trim() || !m || !f) { faltan = true; continue; }
       pag.push(paginaDoc('行程补充声明',
-        '本人' + sub(a.nombre) + '，在赴华行程期间将于' + sub(fechaZh(f)) + '以' + sub(ZH_MEDIO[m] || m) + '的方式自' + sub(o) + '赴' + sub(d) + '旅行，暂时无法提供交通单据证明。此声明仅用于申请人的中国签证申请。',
+        '本人' + sub(nombreDeA(a)) + '，在赴华行程期间将于' + sub(fechaZh(f)) + '以' + sub(ZH_MEDIO[m] || m) + '的方式自' + sub(o) + '赴' + sub(d) + '旅行，暂时无法提供交通单据证明。此声明仅用于申请人的中国签证申请。',
         'Declaración complementaria del itinerario',
-        'Yo, ' + sub(a.nombre) + ', durante mi viaje a China viajaré desde ' + sub(o) + ' a ' + sub(d) + ' por medio de ' + sub(ES_MEDIO[m] || m) + ' en la fecha de ' + sub(fechaEs(f)) + ', y temporalmente no puedo proporcionar los comprobantes de transporte. Esta declaración es únicamente para la solicitud de visa china del solicitante.'));
+        'Yo, ' + sub(nombreDeA(a)) + ', durante mi viaje a China viajaré desde ' + sub(o) + ' a ' + sub(d) + ' por medio de ' + sub(ES_MEDIO[m] || m) + ' en la fecha de ' + sub(fechaEs(f)) + ', y temporalmente no puedo proporcionar los comprobantes de transporte. Esta declaración es únicamente para la solicitud de visa china del solicitante.'));
     }
     return { paginas: pag, faltan: faltan || !pag.length, titulo: 'Declaración complementaria de itinerario', pide: 'las ciudades, el medio de transporte y la fecha de cada tramo',
       pasos: ['Imprime el documento (una hoja por tramo) o guárdalo como PDF.', 'Fírmalo y ponle la fecha.', 'Sube la foto en «Documentos», al final del formulario.'] };
@@ -692,12 +693,12 @@ function arranca() {
     var pag = [], faltan = false, k;
     for (k = 1; k <= 3; k++) {
       if (!st.vis['hotel' + k + '_nombre']) continue;
-      var p = 'hotel' + k, n = a[p + '_nombre'], num = a[p + '_pasaporte'], rel = a[p + '_relacion'], d1 = a[p + '_llegada'], d2 = a[p + '_salida'];
+      var p = 'hotel' + k, n = nombreDeA({ nombre: a[p + '_nombre'], apellidos: a[p + '_apellidos'] }), num = a[p + '_pasaporte'], rel = a[p + '_relacion'], d1 = a[p + '_llegada'], d2 = a[p + '_salida'];
       if (!String(n || '').trim() || !String(num || '').trim() || !rel || !d1 || !d2) { faltan = true; continue; }
       pag.push(paginaDoc('酒店订房人声明',
-        '本人' + sub(n) + '护照号' + sub(num) + '，是申请人' + sub(a.nombre) + '的' + sub(ZH_PARENTESCO[rel] || rel) + '，我们将一同前往中国，在' + sub(fechaZh(d1) + '至' + fechaZh(d2)) + '期间我们将共同居住在我名下预定的酒店里。此声明仅用于申请人的中国签证申请。',
+        '本人' + sub(n) + '护照号' + sub(num) + '，是申请人' + sub(nombreDeA(a)) + '的' + sub(ZH_PARENTESCO[rel] || rel) + '，我们将一同前往中国，在' + sub(fechaZh(d1) + '至' + fechaZh(d2)) + '期间我们将共同居住在我名下预定的酒店里。此声明仅用于申请人的中国签证申请。',
         'Declaración de la Persona que Reserva el Hotel',
-        'Yo, ' + sub(n) + ', con número de pasaporte: ' + sub(num) + ', soy ' + sub(String(rel).toLowerCase()) + ' del solicitante ' + sub(a.nombre) + '. Viajaremos juntos a China y, durante el período de ' + sub(fechaEs(d1) + ' al ' + fechaEs(d2)) + ', nos alojaremos conjuntamente en el hotel o los hoteles reservados a mi nombre. Esta declaración se utilizará únicamente para la solicitud del visado chino del solicitante.'));
+        'Yo, ' + sub(n) + ', con número de pasaporte: ' + sub(num) + ', soy ' + sub(String(rel).toLowerCase()) + ' del solicitante ' + sub(nombreDeA(a)) + '. Viajaremos juntos a China y, durante el período de ' + sub(fechaEs(d1) + ' al ' + fechaEs(d2)) + ', nos alojaremos conjuntamente en el hotel o los hoteles reservados a mi nombre. Esta declaración se utilizará únicamente para la solicitud del visado chino del solicitante.'));
     }
     return { paginas: pag, faltan: faltan || !pag.length, titulo: 'Responsiva de la persona que reserva el hotel', pide: 'el nombre, el pasaporte, qué es de ti y las fechas de cada persona que reservó',
       pasos: ['Imprime el documento (una hoja por persona que reservó) o guárdalo como PDF.', 'Mándaselo a quien reservó el hotel para que lo firme y le ponga la fecha.', 'Sube la foto firmada en «Documentos», al final del formulario, junto con la foto de su pasaporte.'] };
