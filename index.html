@@ -1135,7 +1135,7 @@ function arranca() {
       function lanza() {
         if (fallo) return;
         if (!colas.length || (siguiente >= colas.length && activos === 0)) { ok(); return; }
-        while (!fallo && activos < 1 && siguiente < colas.length) {   // un archivo a la vez: cargas más pequeñas y Safari no se queda sin memoria
+        while (!fallo && activos < 2 && siguiente < colas.length) {   // dos documentos a la vez (los archivos de un mismo documento van en fila): más rápido sin acabar la memoria de Safari
           activos++;
           colas[siguiente++].reduce(function (p, e) {
             return p.then(function () {
