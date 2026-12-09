@@ -162,6 +162,12 @@
   .infopop { position:absolute; top:2px; left:0; right:0; z-index:20; background:#fff; border:1px solid var(--navy); border-radius:8px; padding:10px 12px; font-size:14px; line-height:1.45; color:var(--navy); white-space:pre-line; box-shadow:0 8px 24px rgba(0,0,0,.18); }
   .tipbtn.destacado { width:32px; height:32px; font-size:19px; background:#ffd21f; border:2px solid #c99700; color:#1b2a4a; box-shadow:0 0 0 4px rgba(255,210,31,.35); }
   .tipbtn.destacado[aria-expanded=true] { background:#f2b800; color:#1b2a4a; }
+  /* Anti-desborde (9-dic-2026): ningún texto se sale de su cuadro */
+  body { overflow-wrap:break-word; }
+  header .txt, main, .card, .f, .intro, .tip, .docbox, .est, .persona, .pick, .box, .fecha > *, .dur > *, .yn > * { min-width:0; }
+  header h1, header p, .intro, .card h2, .card .ayuda, label.l, .help, .tip, .docbox, .est-t, .persona, .pick span, .box, .msg, .docmsg { overflow-wrap:anywhere; }
+  img, video, iframe { max-width:100%; }
+  select, input, textarea { max-width:100%; min-width:0; }
 </style>
 </head>
 <body>
