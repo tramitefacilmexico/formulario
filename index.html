@@ -187,7 +187,7 @@
 <div class="over" id="over"><div class="box" id="box"></div></div>
 
 <script>
-var API = 'https://script.google.com/macros/s/AKfycbwx1TpslBOPYBrDT7Qxugm62DCowzw2wARndeSVLNFqkpcUtL5lOOh1t24w6WEWSJ11/exec';
+var API = 'https://ipretnvpdvcnvkstpfjm.supabase.co/functions/v1/formulario'; var LLAVE = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlwcmV0bnZwZHZjbnZrc3RwZmptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3NjQyNzAsImV4cCI6MjExMjM0MDI3MH0.lGSM_DvSUuM-TDHapLow-TD_KQPjzi2mmRHhCbZKkrc'; var CAB = { 'Authorization': 'Bearer ' + LLAVE, 'apikey': LLAVE };
 var DATA;
 
 function arranca() {
@@ -836,7 +836,7 @@ function arranca() {
     ultimoSrv = firma;
     var cuerpo = JSON.stringify({ fn: 'borrador', args: [DATA.token, a, cur] });
     try {
-      fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: cuerpo, keepalive: !!salida && cuerpo.length < 60000 })
+      fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8', 'Authorization': CAB.Authorization, 'apikey': CAB.apikey }, body: cuerpo, keepalive: !!salida && cuerpo.length < 60000 })
         .then(function (r) { return r.json(); }).then(function (j) { if (!j.ok) ultimoSrv = ''; }).catch(function () { ultimoSrv = ''; });   // si falla, el próximo cambio lo vuelve a mandar
     } catch (e) {}
   }
@@ -863,7 +863,7 @@ function arranca() {
   function llama(fn, args) {
     var ctl = window.AbortController ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 120000);
-    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }), signal: ctl ? ctl.signal : undefined })
+    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8', 'Authorization': CAB.Authorization, 'apikey': CAB.apikey }, body: JSON.stringify({ fn: fn, args: args }), signal: ctl ? ctl.signal : undefined })
       .then(function (r) { clearTimeout(timer); return r.json(); })
       .then(function (j) { if (!j.ok) throw new Error(j.error || 'Error desconocido'); return j.data; })
       .catch(function (e) {
@@ -1472,7 +1472,7 @@ function arranca() {
   function carga(intento) {
     var ctl = window.AbortController ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, [15000, 20000, 25000, 30000, 30000][intento - 1] || 30000);   // Apps Script en frío tarda; abortar a los 8 s cancelaba una respuesta que ya venía en camino
-    fetch(API + '?api=1&' + consulta, ctl ? { signal: ctl.signal } : {})
+    fetch(API + '?api=1&' + consulta, ctl ? { signal: ctl.signal, headers: CAB } : { headers: CAB })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         clearTimeout(timer);
