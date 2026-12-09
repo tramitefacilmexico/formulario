@@ -1311,9 +1311,10 @@ function arranca() {
     card.appendChild(h('p', { class: 'ayuda', text: 'Marca las secciones que quieres cambiar. Solo te mostraremos esas, con lo que ya respondiste.' }));
     var cajas = [];
     DATA.sections.forEach(function (s) {
-      if (s.id === 'archivos' || !st.vis['sec:' + s.id]) return;
+      if (!st.vis['sec:' + s.id]) return;
       var cb = h('input', { type: 'checkbox' });
-      var lab = h('label', { class: 'pick' }, [cb, h('span', { text: numSecEls[s.id].textContent + s.titulo })]);
+      // los documentos no se corrigen aquí: se suben o reemplazan en la pantalla de documentos
+      var lab = h('label', { class: 'pick' }, [cb, h('span', { text: numSecEls[s.id].textContent + s.titulo + (s.id === 'archivos' ? ' (subir o cambiar documentos)' : '') })]);
       cb.addEventListener('change', function () { lab.classList.toggle('on', cb.checked); });
       card.appendChild(lab);
       cajas.push({ id: s.id, cb: cb });
@@ -1327,8 +1328,10 @@ function arranca() {
     $('main').insertBefore(card, $('#app'));
     $('.bar').style.display = 'none';
     seguir.addEventListener('click', function () {
-      cajas.forEach(function (c) { solo[c.id] = c.cb.checked; });
       if (!cajas.some(function (c) { return c.cb.checked; })) { fila.classList.add('bad'); return; }
+      var soloDocs = cajas.every(function (c) { return c.id === 'archivos' || !c.cb.checked; });
+      if (soloDocs) { location.reload(); return; }   // solo documentos: pantalla de subir documentos
+      cajas.forEach(function (c) { solo[c.id] = c.id !== 'archivos' && c.cb.checked; });
       card.style.display = 'none';
       $('.bar').style.display = '';
       $('#send').textContent = 'Guardar cambios';
