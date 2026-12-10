@@ -931,7 +931,8 @@ function arranca() {
     });
   }
   function prepara(file) {
-    var esImg = /^image\/(jpeg|png|webp|heic|heif|bmp)/i.test(file.type);
+    // cualquier imagen (también TIFF, GIF, BMP o sin tipo pero con extensión de imagen) se convierte a JPEG antes de subir
+    var esImg = /^image\//i.test(file.type) || /\.(jpe?g|png|webp|heic|heif|bmp|gif|tiff?)$/i.test(file.name);
     if (esImg) {
       return cargaImagen(file).then(function (im) {
         var k = Math.min(1, 2200 / Math.max(im.w, im.h));
@@ -943,7 +944,11 @@ function arranca() {
           if (!b) throw new Error('canvas');   // Safari sin memoria: se manda tal cual
           return b.size > 2.5 * 1048576 ? toBlob(0.7).then(function (b2) { return b2 || b; }) : b;
         }).then(function (b) { return { blob: b, name: file.name.replace(/\.\w+$/, '') + '.jpg', mime: 'image/jpeg' }; });
-      }).catch(function () { return crudo(file); });
+      }).catch(function () {
+        // no se pudo convertir: solo se manda tal cual si el servidor acepta ese formato; si no, aviso claro
+        if (/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type)) return crudo(file);
+        throw new Error('este navegador no puede abrir ese formato de foto (' + (file.type || (file.name.match(/\.\w+$/) || ['?'])[0]) + '). Guárdala o compártela como JPG o PNG, o tómala de nuevo con la cámara, y vuelve a elegirla.');
+      });
     }
     return Promise.resolve(crudo(file));
   }
@@ -1172,6 +1177,7 @@ function arranca() {
               }); }).then(function () { yaSubidos.push(e.file); if (alTerminarUno) alTerminarUno(); }, function (err) {
                 // mensaje claro por archivo: cuál falló y qué hacer; lo ya subido no se repite al reintentar
                 var m = String((err && err.message) || err);
+                if (/Tipo de archivo no permitido/i.test(m)) m = 'ese formato no se puede recibir. Sube una foto (JPG o PNG) o un PDF.';
                 if (/leer el archivo/i.test(m)) m = 'el teléfono no dejó leerlo (si la foto está en iCloud, ábrela en tu galería para que se descargue); vuelve a elegirlo y envía de nuevo.';
                 var ne = new Error('No se pudo subir «' + e.file.name + '» (' + e.label + '): ' + m); ne.ocupado = err && err.ocupado; ne.red = err && err.red; ne.crudo = err && err.crudo; throw ne;
               });
