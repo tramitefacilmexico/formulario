@@ -483,7 +483,7 @@ function arranca() {
       }
     } else if (f.type === 'file') {
       r.files = [];
-      var inp = h('input', { type: 'file', accept: 'image/*,application/pdf,.pdf,.doc,.docx,.odt,.rtf,.txt,.xls,.xlsx,.tif,.tiff,.heic' });
+      var inp = h('input', { type: 'file', accept: '*/*' });
       if (f.multiple) inp.setAttribute('multiple', '');
       var list = h('ul', { class: 'fl' });
       var btn = h('button', { class: 'add', type: 'button', text: f.multiple ? 'Elegir archivo(s) o tomar foto' : 'Elegir archivo o tomar foto' });
@@ -903,11 +903,12 @@ function arranca() {
     try { new Image().src = API + '?cerr=' + encodeURIComponent(String(etapa) + ': ' + String((e && (e.crudo || e.message)) || e).slice(0, 120) + ' | ' + String(navigator.userAgent).slice(0, 90) + ' | ' + (navigator.onLine ? 'online' : 'offline')); } catch (x) {}
   }
   // Revisión previa de un archivo elegido: devuelve el motivo si no se puede subir, o ''. Las fotos se reducen solas, así que pueden ser grandes.
+  var EXT_BLOQ = /\.(exe|msi|bat|cmd|com|scr|pif|cpl|dll|sys|jar|js|jse|mjs|vbs|vbe|wsf|wsh|ps1|psm1|sh|bash|apk|app|dmg|pkg|deb|rpm|ipa|lnk|reg|hta|iso|html?|svg|php|py|pl|rb)$/i;
   var EXT_OK = /\.(jpe?g|png|webp|heic|heif|bmp|gif|tiff?|pdf|docx?|odt|rtf|txt|xlsx?)$/i;
   function revisaArchivo(file) {
     var n = '«' + file.name + '»', esImg = /^image\//i.test(file.type) || /\.(jpe?g|png|webp|heic|heif|bmp|gif|tiff?)$/i.test(file.name);
     if (!file.size) return n + ' llegó vacío (en iPhone pasa si la foto está en iCloud: ábrela en tu galería para que se descargue y vuelve a elegirla).';
-    if (!EXT_OK.test(file.name) && !/^image\/|^application\/pdf$/i.test(file.type)) return n + ' no es un formato que podamos recibir (usa foto, PDF o Word).';
+    if (EXT_BLOQ.test(file.name)) return n + ' no es un formato que podamos recibir (por seguridad no se aceptan programas ni scripts). Sube una foto, PDF o documento.';
     if (esImg && file.size > 40 * 1048576) return n + ' pesa demasiado (' + Math.round(file.size / 1048576) + ' MB). Toma la foto de nuevo o elige una más ligera.';
     if (!esImg && file.size > 9 * 1048576) return n + ' pesa ' + Math.round(file.size / 1048576) + ' MB; el máximo es 9 MB. Comprímelo o mándalo como foto.';
     return '';
@@ -1205,7 +1206,7 @@ function arranca() {
   }
 
   // ---- "Subir más documentos": al reabrir el link de un formulario que ya se envió
-  var ACEPTA = 'image/*,application/pdf,.pdf,.doc,.docx,.odt,.rtf,.txt,.xls,.xlsx,.tif,.tiff,.heic';
+  var ACEPTA = '*/*';
 
   function selector() {
     var o = { files: [] };
