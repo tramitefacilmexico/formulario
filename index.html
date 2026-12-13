@@ -201,6 +201,9 @@
 <script>
 var API = 'https://ipretnvpdvcnvkstpfjm.supabase.co/functions/v1/formulario'; var LLAVE = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlwcmV0bnZwZHZjbnZrc3RwZmptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3NjQyNzAsImV4cCI6MjExMjM0MDI3MH0.lGSM_DvSUuM-TDHapLow-TD_KQPjzi2mmRHhCbZKkrc'; var CAB = { 'Authorization': 'Bearer ' + LLAVE, 'apikey': LLAVE };
 var DATA;
+// los reportes de fallo necesitan la llave en el encabezado (con <img> el servidor respondía 401 y nunca llegaban)
+function cerr(t) { try { fetch(API + '?cerr=' + encodeURIComponent(t), { headers: CAB, keepalive: true }).catch(function () {}); } catch (x) {} }
+window.addEventListener('error', function (e) { try { if (window.__cerrJs) return; window.__cerrJs = 1; cerr('js: ' + String(e && e.message).slice(0, 100) + ' @' + String(e && e.lineno) + ' | ' + String(navigator.userAgent).slice(0, 90)); } catch (x) {} });
 
 function arranca() {
   var DOM = document;
@@ -967,7 +970,7 @@ function arranca() {
   }
   // Avisa al servidor (sin datos del cliente) que un envío falló aun con reintentos, para poder revisarlo; no afecta al cliente
   function reportaFallo(etapa, e) {
-    try { new Image().src = API + '?cerr=' + encodeURIComponent(String(etapa) + ': ' + String((e && (e.crudo || e.message)) || e).slice(0, 120) + ' | ' + String(navigator.userAgent).slice(0, 90) + ' | ' + (navigator.onLine ? 'online' : 'offline')); } catch (x) {}
+    try { cerr(String(etapa) + ': ' + String((e && (e.crudo || e.message)) || e).slice(0, 120) + ' | ' + String(navigator.userAgent).slice(0, 90) + ' | ' + (navigator.onLine ? 'online' : 'offline')); } catch (x) {}
   }
   // Revisión previa de un archivo elegido: devuelve el motivo si no se puede subir, o ''. Las fotos se reducen solas, así que pueden ser grandes.
   var EXT_BLOQ = /\.(exe|msi|bat|cmd|com|scr|pif|cpl|dll|sys|jar|js|jse|mjs|vbs|vbe|wsf|wsh|ps1|psm1|sh|bash|apk|app|dmg|pkg|deb|rpm|ipa|lnk|reg|hta|iso|html?|svg|php|py|pl|rb)$/i;
@@ -977,7 +980,7 @@ function arranca() {
     if (!file.size) return n + ' llegó vacío (en iPhone pasa si la foto está en iCloud: ábrela en tu galería para que se descargue y vuelve a elegirla).';
     if (EXT_BLOQ.test(file.name)) return n + ' no es un formato que podamos recibir (por seguridad no se aceptan programas ni scripts). Sube una foto, PDF o documento.';
     if (esImg && file.size > 40 * 1048576) return n + ' pesa demasiado (' + Math.round(file.size / 1048576) + ' MB). Toma la foto de nuevo o elige una más ligera.';
-    if (!esImg && file.size > 9 * 1048576) return n + ' pesa ' + Math.round(file.size / 1048576) + ' MB; el máximo es 9 MB. Comprímelo o mándalo como foto.';
+    if (!esImg && file.size > 15 * 1048576) return n + ' pesa ' + Math.round(file.size / 1048576) + ' MB; el máximo es 15 MB. Mándalo por WhatsApp a nuestro equipo o súbelo como foto.';
     return '';
   }
   function aBase64(blob) {
@@ -1021,7 +1024,7 @@ function arranca() {
     return Promise.resolve(crudo(file));
   }
   function crudo(file) {
-    if (file.size > 9 * 1048576) throw new Error('«' + file.name + '» pesa más de 9 MB. Toma una foto más ligera o comprímelo.');
+    if (file.size > 15 * 1048576) throw new Error('«' + file.name + '» pesa más de 15 MB. Mándalo por WhatsApp a nuestro equipo o toma una foto más ligera.');
     return { blob: file, name: file.name, mime: file.type || 'application/octet-stream' };
   }
 
@@ -1239,6 +1242,7 @@ function arranca() {
               e.idSub = idsSub.get(e.file);
               return prepara(e.file).then(function (pf) { return subeRapido(e, pf).catch(function (err) {
                 if (!err || !err.sinRapido) throw err;   // falló después de registrar el archivo: no se repite por el camino viejo (duplicaría)
+                if (pf.blob.size > 9 * 1048576) throw new Error('no se pudo subir ahora; intenta de nuevo en unos minutos');   // el camino anterior (base64) no aguanta más de ~9 MB
                 return aBase64(pf.blob).then(function (b64) {   // camino anterior (por la función del formulario), solo si el rápido no pudo arrancar
                   return run('subir', DATA.token, e.id, e.label, pf.name, pf.mime, b64, e.idSub).catch(function () {
                     return run('subir', DATA.token, e.id, e.label, pf.name, pf.mime, b64, e.idSub); // otra ronda de reintentos
@@ -1248,6 +1252,7 @@ function arranca() {
                 // mensaje claro por archivo: cuál falló y qué hacer; lo ya subido no se repite al reintentar
                 var m = String((err && err.message) || err);
                 if (/Tipo de archivo no permitido/i.test(m)) m = 'ese formato no se puede recibir. Sube una foto (JPG o PNG) o un PDF.';
+                if (/Storage \d+|Drive|sinFirma/i.test(m)) m = 'no se pudo guardar ahora. Intenta de nuevo en unos minutos.';
                 if (/leer el archivo/i.test(m)) m = 'el teléfono no dejó leerlo (si la foto está en iCloud, ábrela en tu galería para que se descargue); vuelve a elegirlo y envía de nuevo.';
                 var ne = new Error('No se pudo subir «' + e.file.name + '» (' + e.label + '): ' + m); ne.ocupado = err && err.ocupado; ne.red = err && err.red; ne.crudo = err && err.crudo; throw ne;
               });
@@ -1509,11 +1514,12 @@ function arranca() {
     var card = h('section', { class: 'card' });
     card.appendChild(h('h2', { text: 'Personas de este grupo' }));
     card.appendChild(h('p', { class: 'ayuda', text: 'Elige a la persona para llenar su formulario. Si ya lo envió, puedes revisarlo, corregirlo o subir más documentos.' }));
-    var ESTADOS = { 'Activo': 'Pendiente de llenar', 'Formulario recibido': 'Enviado', 'Faltan archivos': 'Enviado · faltan documentos', 'Completo': 'Completo', 'Cancelado': 'Cancelado' };
+    var ESTADOS = { 'Activo': 'Pendiente de llenar', 'En proceso': 'Enviado · terminando', 'Formulario recibido': 'Enviado', 'Faltan archivos': 'Enviado · faltan documentos', 'Completo': 'Completo', 'Cancelado': 'Cancelado' };
     (DATA.personas || []).forEach(function (p) {
       var enviado = p.estado !== 'Activo';
       var b = h('button', { class: enviado ? 'ghost' : 'send', type: 'button', text: enviado ? 'Ver o corregir' : 'Llenar formulario' });
       b.addEventListener('click', function () { location.href = pedidoUrl('&p=' + p.n); });
+      if (p.estado === 'Cancelado') b.style.display = 'none';
       card.appendChild(h('div', { class: 'persona' + (p.estado === 'Completo' ? ' ok' : '') }, [
         h('div', {}, [h('b', { text: p.nombre || ('Persona ' + p.n) }), h('span', { class: 'pest', text: (p.tramite ? p.tramite + ' · ' : '') + (ESTADOS[p.estado] || p.estado) })]), b]));
     });
@@ -1538,7 +1544,10 @@ function arranca() {
       var nombres = ni.valores();
       if (!nombres.length || nombres.some(function (x) { return x.length < 3; })) { msg.textContent = 'Escribe el nombre completo'; msg.style.display = 'block'; return; }
       msg.style.display = 'none'; go.disabled = true; go.textContent = 'Agregando…';
-      run('crearPersonas', QS.get('o'), QS.get('k'), QS.get('f'), nombres, selVar ? selVar.value : '').then(function () { location.href = pedidoUrl('&g=1'); })
+      run('crearPersonas', QS.get('o'), QS.get('k'), QS.get('f'), nombres, selVar ? selVar.value : '').then(function (r) {
+        if (r && !r.nuevas && r.repetidas && r.repetidas.length) { go.disabled = false; go.textContent = 'Agregar'; msg.textContent = (r.repetidas.length > 1 ? 'Esas personas ya están' : '«' + r.repetidas[0] + '» ya está') + ' en la lista. Si es otra persona con el mismo nombre, agrégale algo para distinguirla (por ejemplo, «Jr.» o un segundo apellido).'; msg.style.display = 'block'; return; }
+        location.href = pedidoUrl('&g=1');
+      })
         .catch(function (e) { go.disabled = false; go.textContent = 'Agregar'; msg.textContent = e.message; msg.style.display = 'block'; });
     });
     card2.appendChild(h('div', { class: 'f' }, [msg, mas, DOM.createTextNode(' '), go]));
@@ -1553,6 +1562,7 @@ function arranca() {
   }
 
   if (DATA.ya && !(new URLSearchParams(location.search)).get('completo')) {
+    if (DATA.enProceso) run('finalizar', DATA.token).then(function () { run('pdfFicha', DATA.token).catch(function () {}); }).catch(function () {});   // el envío quedó a medias (se cortó la conexión): se termina solo al volver a abrir el link
     construyeMas();
     if (location.hash === '#corregir') { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} construyeCorregir(); }
     return;
@@ -1621,11 +1631,14 @@ function arranca() {
         if (!j.ok) { msg(j.error || 'Este link no es válido. Pide uno nuevo por WhatsApp.'); return; }
         DATA = j.data; box.hidden = true;
         // el link por pedido se queda en la barra: sirve para volver a la lista de personas del pedido
-        arranca();
+        try { arranca(); } catch (err) {   // un error de la página NO es un fallo de red: no se reintenta y el mensaje se ve
+          box.hidden = false; box.textContent = 'Tuvimos un problema al mostrar el formulario. Ya avisamos al equipo; mientras tanto escríbenos por WhatsApp y te ayudamos.';
+          try { cerr('arranca: ' + String(err && err.message).slice(0, 120) + ' | ' + String(navigator.userAgent).slice(0, 90)); } catch (x) {}
+        }
       })
       .catch(function () {
         clearTimeout(timer);
-        if (intento < 5) { msg('Cargando formulario… Google está tardando más de lo normal, no cierres la página (intento ' + (intento + 1) + ' de 5)'); setTimeout(function () { carga(intento + 1); }, 1500 * intento); return; }
+        if (intento < 5) { msg('Cargando formulario… El servidor está tardando más de lo normal, no cierres la página (intento ' + (intento + 1) + ' de 5)'); setTimeout(function () { carga(intento + 1); }, 1500 * intento); return; }
         box.textContent = 'No se pudo cargar el formulario. Revisa tu internet y ';
         var a = document.createElement('a'); a.href = location.href; a.textContent = 'toca aquí para reintentar'; box.appendChild(a); box.appendChild(document.createTextNode('. Si sigue igual, prueba con otra red (datos móviles o wifi) o ')); var w = document.createElement('a'); w.href = 'https://wa.me/525526906088?text=' + encodeURIComponent('Hola, no me carga mi formulario'); w.textContent = 'escríbenos por WhatsApp'; box.appendChild(w); box.appendChild(document.createTextNode('.'));
       });
