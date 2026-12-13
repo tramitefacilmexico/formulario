@@ -1474,11 +1474,13 @@ function arranca() {
   function cajasNombres(cont) {
     var cajas = [];
     function agrega() {
-      var i = h('input', { type: 'text', placeholder: 'Nombre completo, como aparece en el pasaporte', autocomplete: 'off', 'aria-label': 'Nombre completo' });
-      cont.appendChild(h('div', { class: 'nom' }, [i])); cajas.push(i); return i;
+      var i = h('input', { type: 'text', placeholder: 'Nombres (como en el pasaporte)', autocomplete: 'off', 'aria-label': 'Nombres' });
+      var a = h('input', { type: 'text', placeholder: 'Apellidos (como en el pasaporte)', autocomplete: 'off', 'aria-label': 'Apellidos' });
+      cont.appendChild(h('div', { class: 'nom' }, [i, a])); cajas.push({ n: i, a: a }); return i;
     }
     agrega();
-    return { agrega: agrega, valores: function () { return cajas.map(function (c) { return c.value.replace(/\s+/g, ' ').trim(); }).filter(function (v) { return v; }); } };
+    var limpia = function (v) { return String(v).replace(/\s+/g, ' ').trim(); };
+    return { agrega: agrega, valores: function () { return cajas.map(function (c) { return { nombres: limpia(c.n.value), apellidos: limpia(c.a.value) }; }).filter(function (v) { return v.nombres || v.apellidos; }); } };
   }
   function pantallaPaso() {
     DOM.querySelector('.intro').style.display = 'none';
@@ -1500,7 +1502,7 @@ function arranca() {
     var go = h('button', { class: 'send', type: 'button', text: 'Continuar' });
     go.addEventListener('click', function () {
       var nombres = ni.valores();
-      if (!nombres.length || nombres.some(function (x) { return x.length < 3; })) { msg.textContent = 'Escribe el nombre completo'; msg.style.display = 'block'; return; }
+      if (!nombres.length || nombres.some(function (x) { return x.nombres.length < 2 || x.apellidos.length < 2; })) { msg.textContent = 'Escribe los nombres y los apellidos de cada persona'; msg.style.display = 'block'; return; }
       msg.style.display = 'none'; go.disabled = true; go.textContent = 'Preparando…';
       run('crearPersonas', QS.get('o'), QS.get('k'), QS.get('f'), nombres).then(function () {
         location.href = nombres.length > 1 ? pedidoUrl('&g=1') : pedidoUrl('&p=1');
@@ -1542,7 +1544,7 @@ function arranca() {
     var go = h('button', { class: 'send', type: 'button', text: 'Agregar' });
     go.addEventListener('click', function () {
       var nombres = ni.valores();
-      if (!nombres.length || nombres.some(function (x) { return x.length < 3; })) { msg.textContent = 'Escribe el nombre completo'; msg.style.display = 'block'; return; }
+      if (!nombres.length || nombres.some(function (x) { return x.nombres.length < 2 || x.apellidos.length < 2; })) { msg.textContent = 'Escribe los nombres y los apellidos de cada persona'; msg.style.display = 'block'; return; }
       msg.style.display = 'none'; go.disabled = true; go.textContent = 'Agregando…';
       run('crearPersonas', QS.get('o'), QS.get('k'), QS.get('f'), nombres, selVar ? selVar.value : '').then(function (r) {
         if (r && !r.nuevas && r.repetidas && r.repetidas.length) { go.disabled = false; go.textContent = 'Agregar'; msg.textContent = (r.repetidas.length > 1 ? 'Esas personas ya están' : '«' + r.repetidas[0] + '» ya está') + ' en la lista. Si es otra persona con el mismo nombre, agrégale algo para distinguirla (por ejemplo, «Jr.» o un segundo apellido).'; msg.style.display = 'block'; return; }
@@ -1569,6 +1571,11 @@ function arranca() {
   }
 
   build(); restaura();
+  // nombres y apellidos que escribió quien agregó a la persona al grupo (vienen como borrador especial del servidor)
+  if (DATA.borrador && DATA.borrador.a && DATA.borrador.a._pre_nombres && refs.nombre && refs.nombre.input && refs.apellidos && refs.apellidos.input) {
+    if (!refs.nombre.input.value) refs.nombre.input.value = DATA.borrador.a._pre_nombres;
+    if (!refs.apellidos.input.value) refs.apellidos.input.value = DATA.borrador.a._pre_apellidos || '';
+  }
   if (refs.nombre && refs.nombre.input && !refs.apellidos && !refs.nombre.input.value && DATA.solicitante) refs.nombre.input.value = DATA.solicitante;   // el nombre que ya se capturó al crear el link
   var btnAtras = h('button', { class: 'ghost', type: 'button', id: 'atras', text: '← Atrás' });
   $('.bar .in').insertBefore(btnAtras, $('#send'));
