@@ -1473,20 +1473,15 @@ function arranca() {
 
   // ---- link por pedido: pedir los nombres antes de crear los formularios, y lista de personas del pedido
   function cajasNombres(cont) {
-    var filas = [];
+    var cajas = [];
     function agrega() {
-      var n = h('input', { type: 'text', placeholder: 'Nombre(s), como aparece en el pasaporte', autocomplete: 'off', 'aria-label': 'Nombres' });
-      var a = h('input', { type: 'text', placeholder: 'Apellidos, como aparecen en el pasaporte', autocomplete: 'off', 'aria-label': 'Apellidos' });
-      cont.appendChild(h('div', { class: 'nom' }, [n, a])); filas.push({ n: n, a: a }); return n;
+      var i = h('input', { type: 'text', placeholder: 'Nombres (como en el pasaporte)', autocomplete: 'off', 'aria-label': 'Nombres' });
+      var a = h('input', { type: 'text', placeholder: 'Apellidos (como en el pasaporte)', autocomplete: 'off', 'aria-label': 'Apellidos' });
+      cont.appendChild(h('div', { class: 'nom' }, [i, a])); cajas.push({ n: i, a: a }); return i;
     }
-    function limpia(x) { return x.value.replace(/\s+/g, ' ').trim(); }
     agrega();
-    return {
-      agrega: agrega,
-      // «Nombres Apellidos» de cada fila con algo escrito; si una fila trae solo una de las dos partes, devuelve ese hueco para avisarlo
-      incompleta: function () { return filas.some(function (f) { var n = limpia(f.n), a = limpia(f.a); return (n || a) && (n.length < 2 || a.length < 2); }); },
-      valores: function () { return filas.map(function (f) { return (limpia(f.n) + ' ' + limpia(f.a)).trim(); }).filter(function (v) { return v; }); }
-    };
+    var limpia = function (v) { return String(v).replace(/\s+/g, ' ').trim(); };
+    return { agrega: agrega, valores: function () { return cajas.map(function (c) { return { nombres: limpia(c.n.value), apellidos: limpia(c.a.value) }; }).filter(function (v) { return v.nombres || v.apellidos; }); } };
   }
   function pantallaPaso() {
     DOM.querySelector('.intro').style.display = 'none';
@@ -1498,7 +1493,7 @@ function arranca() {
     pantallaPaso();
     var card = h('section', { class: 'card' });
     card.appendChild(h('h2', { text: 'Antes de empezar' }));
-    card.appendChild(h('p', { class: 'ayuda', text: 'Escribe el nombre(s) y los apellidos de la persona que va a viajar, como aparecen en su pasaporte. El formulario quedará a su nombre.' }));
+    card.appendChild(h('p', { class: 'ayuda', text: 'Escribe el nombre completo de la persona que va a viajar, como aparece en su pasaporte. El formulario quedará a su nombre.' }));
     var cont = h('div', {}), ni = cajasNombres(cont);
     card.appendChild(cont);
     card.appendChild(h('p', { class: 'help', text: '¿Viaja más gente con este pedido? Agrégala y cada persona tendrá su propio formulario.' }));
@@ -1508,7 +1503,7 @@ function arranca() {
     var go = h('button', { class: 'send', type: 'button', text: 'Continuar' });
     go.addEventListener('click', function () {
       var nombres = ni.valores();
-      if (!nombres.length || ni.incompleta() || nombres.some(function (x) { return x.length < 3; })) { msg.textContent = 'Escribe el nombre(s) y los apellidos de cada persona'; msg.style.display = 'block'; return; }
+      if (!nombres.length || nombres.some(function (x) { return x.nombres.length < 2 || x.apellidos.length < 2; })) { msg.textContent = 'Escribe los nombres y los apellidos de cada persona'; msg.style.display = 'block'; return; }
       msg.style.display = 'none'; go.disabled = true; go.textContent = 'Preparando…';
       run('crearPersonas', QS.get('o'), QS.get('k'), QS.get('f'), nombres).then(function () {
         location.href = nombres.length > 1 ? pedidoUrl('&g=1') : pedidoUrl('&p=1');
@@ -1533,7 +1528,7 @@ function arranca() {
     });
     var card2 = h('section', { class: 'card' });
     card2.appendChild(h('h2', { text: 'Agregar otra persona' }));
-    card2.appendChild(h('p', { class: 'ayuda', text: 'Escribe su nombre(s) y apellidos, como aparecen en el pasaporte. Tendrá su propio formulario.' }));
+    card2.appendChild(h('p', { class: 'ayuda', text: 'Escribe su nombre completo, como aparece en el pasaporte. Tendrá su propio formulario.' }));
     var cont = h('div', {}), ni = cajasNombres(cont);
     card2.appendChild(cont);
     // grupos con variantes (USA Nuevo / Renovación, China estándar / integral): se elige el trámite de la persona que se agrega
@@ -1550,7 +1545,7 @@ function arranca() {
     var go = h('button', { class: 'send', type: 'button', text: 'Agregar' });
     go.addEventListener('click', function () {
       var nombres = ni.valores();
-      if (!nombres.length || ni.incompleta() || nombres.some(function (x) { return x.length < 3; })) { msg.textContent = 'Escribe el nombre(s) y los apellidos de cada persona'; msg.style.display = 'block'; return; }
+      if (!nombres.length || nombres.some(function (x) { return x.nombres.length < 2 || x.apellidos.length < 2; })) { msg.textContent = 'Escribe los nombres y los apellidos de cada persona'; msg.style.display = 'block'; return; }
       msg.style.display = 'none'; go.disabled = true; go.textContent = 'Agregando…';
       run('crearPersonas', QS.get('o'), QS.get('k'), QS.get('f'), nombres, selVar ? selVar.value : '').then(function (r) {
         if (r && !r.nuevas && r.repetidas && r.repetidas.length) { go.disabled = false; go.textContent = 'Agregar'; msg.textContent = (r.repetidas.length > 1 ? 'Esas personas ya están' : '«' + r.repetidas[0] + '» ya está') + ' en la lista. Si es otra persona con el mismo nombre, agrégale algo para distinguirla (por ejemplo, «Jr.» o un segundo apellido).'; msg.style.display = 'block'; return; }
@@ -1577,6 +1572,11 @@ function arranca() {
   }
 
   build(); restaura();
+  // nombres y apellidos que escribió quien agregó a la persona al grupo (vienen como borrador especial del servidor)
+  if (DATA.borrador && DATA.borrador.a && DATA.borrador.a._pre_nombres && refs.nombre && refs.nombre.input && refs.apellidos && refs.apellidos.input) {
+    if (!refs.nombre.input.value) refs.nombre.input.value = DATA.borrador.a._pre_nombres;
+    if (!refs.apellidos.input.value) refs.apellidos.input.value = DATA.borrador.a._pre_apellidos || '';
+  }
   if (refs.nombre && refs.nombre.input && !refs.apellidos && !refs.nombre.input.value && DATA.solicitante) refs.nombre.input.value = DATA.solicitante;   // el nombre que ya se capturó al crear el link
   var btnAtras = h('button', { class: 'ghost', type: 'button', id: 'atras', text: '← Atrás' });
   $('.bar .in').insertBefore(btnAtras, $('#send'));
