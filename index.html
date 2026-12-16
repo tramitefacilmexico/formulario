@@ -219,6 +219,31 @@ function arranca() {
   }
 
   // ---- lógica de visibilidad (misma que en Campos.gs)
+  function mesIdx(v) { var m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(v || '')); return m ? Number(m[1]) * 12 + Number(m[2]) - 1 : null; }
+  function laboral10(a) {
+    var r = { _antes10: false, _huecoLab: false };
+    var oc = a.ocupacion, hoy = new Date(), h = hoy.getFullYear() * 12 + hoy.getMonth(), ini0 = h - 120;
+    var ini = null;
+    if (oc === 'Jubilado/a o pensionado/a') ini = mesIdx(a.jub_inicio);
+    else if (oc === 'Empleado/a' || oc === 'Negocio propio' || ((oc === 'Estudiante' || oc === 'Hogar' || oc === 'Sin empleo') && a.expLaboral === 'Sí')) ini = mesIdx(a.emp_inicio);
+    if (ini === null || ini <= ini0) return r;
+    r._antes10 = true;
+    var tramos = [[ini, h]], masReciente = ini;
+    for (var k = 1; k <= 4; k++) {
+      var p = k === 1 ? 'ant' : 'ant' + k;
+      if (k > 1 && a[(k === 2 ? 'ant' : 'ant' + (k - 1)) + '_otro'] !== 'Sí') break;
+      var i = mesIdx(a[p + '_inicio']), f = mesIdx(a[p + '_fin']);
+      if (i === null || f === null) break;
+      if (a[p + '_hueco'] === 'Sí' && String(a[p + '_huecoQue'] || '').trim()) f = masReciente;   // el hueco hacia el empleo más reciente ya está explicado
+      tramos.push([i, Math.max(f, i)]);
+      masReciente = Math.min(masReciente, i);
+    }
+    for (var m = ini0; m <= h; m++) {
+      if (!tramos.some(function (t) { return m >= t[0] && m <= t[1]; })) { r._huecoLab = true; break; }
+    }
+    return r;
+  }
+
   function isMinor(iso, edad) {
     if (!iso) return false;
     var p = String(iso).split('-'); if (p.length !== 3) return false;
@@ -788,6 +813,7 @@ function arranca() {
   function state() {
     var a = raw();
     var x = { _pais: DATA.pais, _tipo: DATA.tipo, _menor: isMinor(a.fechaNac, 18), _menor14: isMinor(a.fechaNac, 14) };
+    var lab = laboral10(a); x._antes10 = lab._antes10; x._huecoLab = lab._huecoLab;   // Canadá: historial laboral de 10 años (igual que laboral10_ en Campos.gs)
     var vis = {};
     DATA.sections.forEach(function (s) {
       var sv = cumple(s.showIf, x);
