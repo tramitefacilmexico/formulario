@@ -26,6 +26,11 @@
   button { font:inherit; cursor:pointer; border-radius:10px; padding:11px 18px; }
   .ghost { background:#fff; color:var(--navy); border:1px solid #5080a0; margin-top:14px; }
   .send { display:block; width:100%; margin-top:18px; background:var(--green); color:var(--navy); border:0; font-weight:700; box-shadow:0 3px 0 #3f7a14; }
+  [hidden] { display:none !important; }
+  .opcion { display:block; width:100%; margin-top:12px; text-align:left; background:#fff; color:var(--navy); border:2px solid var(--navy); }
+  .opcion b { display:block; font-size:19px; } .opcion span { display:block; color:#3d5f7c; font-size:15px; }
+  .opcion:hover { background:#eef6e4; }
+  #volver { margin:0 0 14px; }
   .msg { color:#b3261e; font-size:14px; margin-top:8px; }
 </style>
 </head>
@@ -35,16 +40,25 @@
   <div><h1>Cartas para visa de China</h1><p>Visa de turista · Trámite Fácil México</p></div>
 </div></header>
 <main>
-  <div class="intro"><b>Aquí no se guarda nada.</b> Lo que escribes se queda en tu aparato y se borra al cerrar la página. Llena solo la carta que necesites, ábrela, imprímela y fírmala.</div>
+  <div class="intro"><b>Aquí no se guarda nada.</b> Lo que escribes se queda en tu aparato y se borra al cerrar la página. Llena tu documento, ábrelo, imprímelo y fírmalo.</div>
 
-  <section class="card">
+  <section class="card" id="elige">
+    <h2>¿Qué documento necesitas?</h2>
+    <p class="help">Si necesitas los dos, haz uno y después regresa por el otro.</p>
+    <button type="button" class="opcion" data-doc="itinerario"><b>Declaración de itinerario</b><span>Me falta el boleto de alguna parte del viaje para llegar a China o para salir de China.</span></button>
+    <button type="button" class="opcion" data-doc="hotel"><b>Responsiva de hotel</b><span>Alguna reserva de hotel está a nombre de otra persona.</span></button>
+  </section>
+
+  <button type="button" class="ghost" id="volver" hidden>← Elegir otro documento</button>
+
+  <section class="card" id="quien" hidden>
     <h2>Tu nombre</h2>
     <p class="help">Como aparece en tu pasaporte. Es la persona que pide la visa.</p>
     <label>Nombres<input id="nombre" autocomplete="off"></label>
     <label>Apellidos<input id="apellidos" autocomplete="off"></label>
   </section>
 
-  <section class="card">
+  <section class="card" id="sec-itinerario" hidden>
     <h2>Declaración complementaria de itinerario</h2>
     <p class="help">Solo si alguna parte de tu viaje para llegar a China o para salir de China no tiene boleto. Por ejemplo: vas por tierra de México a Estados Unidos y de ahí vuelas a China. Dentro de China no hay que declarar nada.</p>
     <div id="tramos"></div>
@@ -53,7 +67,7 @@
     <div class="msg" id="msg-itinerario" role="alert"></div>
   </section>
 
-  <section class="card">
+  <section class="card" id="sec-hotel" hidden>
     <h2>Responsiva de hotel</h2>
     <p class="help">Solo si alguna reserva de hotel está a nombre de otra persona. Esa persona debe firmar la carta, y necesitas también la foto de su pasaporte.</p>
     <div id="hoteles"></div>
@@ -171,6 +185,21 @@
     if (r.faltan) { msg.textContent = 'Completa ' + r.pide + ' para poder armar la carta.'; return; }
     abreVentana(r, msg);
   }
+  // Solo se ve el documento elegido (#itinerario o #hotel en la dirección, así sirve el botón «atrás» del celular).
+  function muestra() {
+    var d = location.hash.slice(1), ok = d === 'itinerario' || d === 'hotel';
+    $('#elige').hidden = ok;
+    $('#volver').hidden = $('#quien').hidden = !ok;
+    $('#sec-itinerario').hidden = d !== 'itinerario';
+    $('#sec-hotel').hidden = d !== 'hotel';
+    window.scrollTo(0, 0);
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.opcion'), function (b) {
+    b.addEventListener('click', function () { location.hash = b.getAttribute('data-doc'); });
+  });
+  $('#volver').addEventListener('click', function () { location.hash = ''; });
+  window.addEventListener('hashchange', muestra);
+  muestra();
   agrega('tramo', '#tramos', 'Tramo');
   agrega('hotel', '#hoteles', 'Quien reservó');
   $('#mas-tramo').addEventListener('click', function () { agrega('tramo', '#tramos', 'Tramo'); });
