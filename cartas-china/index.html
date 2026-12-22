@@ -44,9 +44,10 @@
 
   <section class="card" id="elige">
     <h2>¿Qué documento necesitas?</h2>
-    <p class="help">Si necesitas los dos, haz uno y después regresa por el otro.</p>
+    <p class="help">Si necesitas más de uno, haz uno y después regresa por los demás.</p>
     <button type="button" class="opcion" data-doc="itinerario"><b>Declaración de itinerario</b><span>Me falta el boleto de alguna parte del viaje para llegar a China o para salir de China.</span></button>
     <button type="button" class="opcion" data-doc="hotel"><b>Responsiva de hotel</b><span>Alguna reserva de hotel está a nombre de otra persona.</span></button>
+    <button type="button" class="opcion" data-doc="poder" hidden><b>Carta poder</b><span>Para que entreguemos y recojamos tu pasaporte en el centro de visas.</span></button>
   </section>
 
   <button type="button" class="ghost" id="volver" hidden>← Elegir otro documento</button>
@@ -74,6 +75,20 @@
     <button type="button" class="ghost" id="mas-hotel">+ Agregar otra persona que reservó</button>
     <button type="button" class="send" id="ver-hotel">Ver la responsiva (para imprimir y firmar)</button>
     <div class="msg" id="msg-hotel" role="alert"></div>
+  </section>
+
+  <section class="card" id="sec-poder" hidden>
+    <h2>Carta poder (autorización)</h2>
+    <p class="help">Con esta carta podemos entregar y recoger tu pasaporte en el centro de visas de China. Escribe en inglés o como viene en tu pasaporte. Nuestros datos ya vienen puestos.</p>
+    <label>Sexo<select id="p-sexo"><option value="">Elige…</option><option value="M">Hombre</option><option value="F">Mujer</option></select></label>
+    <label>Nacionalidad<small>En inglés. Por ejemplo: Mexican</small><input id="p-nacionalidad" value="Mexican" autocomplete="off"></label>
+    <label>Número de pasaporte<input id="p-pasaporte" autocomplete="off" autocapitalize="characters"></label>
+    <label>Dirección<input id="p-direccion" autocomplete="off"></label>
+    <label>Teléfono<input id="p-telefono" type="tel" autocomplete="off"></label>
+    <label>Correo<input id="p-correo" type="email" autocomplete="off"></label>
+    <label>Fecha de la carta<input id="p-fecha" type="date"></label>
+    <button type="button" class="send" id="ver-poder">Ver mi carta poder (para imprimir y firmar)</button>
+    <div class="msg" id="msg-poder" role="alert"></div>
   </section>
 </main>
 
@@ -185,21 +200,72 @@
     if (r.faltan) { msg.textContent = 'Completa ' + r.pide + ' para poder armar la carta.'; return; }
     abreVentana(r, msg);
   }
-  // Solo se ve el documento elegido (#itinerario o #hotel en la dirección, así sirve el botón «atrás» del celular).
+  // Los datos de quien entrega el pasaporte NO están en esta página: viajan en el propio link (#i=…),
+  // que el navegador no manda a ningún servidor. Sin ese link no aparece la carta poder.
+  function lee() {
+    var h = location.hash.slice(1), doc = h, extra = '', rep = null;
+    if (h.indexOf('i=') === 0) { var p = h.slice(2).split('/'); extra = 'i=' + p[0]; doc = p[1] || ''; }
+    if (extra) try {
+      var bin = atob(extra.slice(2).replace(/-/g, '+').replace(/_/g, '/'));
+      rep = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, function (c) { return c.charCodeAt(0); })));
+      if (!Array.isArray(rep) || rep.length !== 9) rep = null;
+    } catch (e) { rep = null; }
+    if (doc !== 'itinerario' && doc !== 'hotel' && !(doc === 'poder' && rep)) doc = '';
+    return { doc: doc, extra: extra, rep: rep };
+  }
+  // Solo se ve el documento elegido (va en la dirección, así sirve el botón «atrás» del celular).
   function muestra() {
-    var d = location.hash.slice(1), ok = d === 'itinerario' || d === 'hotel';
-    $('#elige').hidden = ok;
-    $('#volver').hidden = $('#quien').hidden = !ok;
-    $('#sec-itinerario').hidden = d !== 'itinerario';
-    $('#sec-hotel').hidden = d !== 'hotel';
+    var e = lee();
+    $('#elige').hidden = !!e.doc;
+    $('#volver').hidden = $('#quien').hidden = !e.doc;
+    ['itinerario', 'hotel', 'poder'].forEach(function (d) { $('#sec-' + d).hidden = e.doc !== d; });
+    $('[data-doc=poder]').hidden = !e.rep;
     window.scrollTo(0, 0);
   }
   Array.prototype.forEach.call(document.querySelectorAll('.opcion'), function (b) {
-    b.addEventListener('click', function () { location.hash = b.getAttribute('data-doc'); });
+    b.addEventListener('click', function () { var x = lee().extra; location.hash = (x ? x + '/' : '') + b.getAttribute('data-doc'); });
   });
-  $('#volver').addEventListener('click', function () { location.hash = ''; });
+  $('#volver').addEventListener('click', function () { location.hash = lee().extra; });
   window.addEventListener('hashchange', muestra);
   muestra();
+
+  // ---- Carta poder: se escribe encima del formato original (poder.png); posiciones en puntos de hoja carta (612 × 792).
+  function poder() {
+    var msg = $('#msg-poder'), rep = lee().rep, v = {};
+    msg.textContent = '';
+    if (!$('#nombre').value.trim() || !$('#apellidos').value.trim()) { msg.textContent = 'Primero escribe tus nombres y apellidos, arriba.'; return; }
+    ['sexo', 'nacionalidad', 'pasaporte', 'direccion', 'telefono', 'correo', 'fecha'].forEach(function (k) { v[k] = $('#p-' + k).value.trim(); });
+    if (Object.keys(v).some(function (k) { return !v[k]; })) { msg.textContent = 'Completa todos los datos para poder armar la carta.'; return; }
+    var out = '';
+    function t(x, base, ancho, texto) {
+      var tam = Math.min(11, ancho / (String(texto).length * 0.56));
+      out += '<span style="left:' + (x / 6.12) + '%;bottom:' + ((792 - base + 1) / 7.92) + '%;font-size:' + (tam / 6.12) + 'cqw">' + escD(texto) + '</span>';
+    }
+    function marca(x, y) { out += '<span class="x" style="left:' + (x / 6.12) + '%;top:' + (y / 7.92) + '%">✕</span>'; }
+    var f = v.fecha.split('-');
+    t(409, 105, 45, f[0]); t(486, 105, 30, f[1]); t(536, 105, 24, f[2]);
+    t(106, 163, 162, $('#apellidos').value.trim()); t(294, 163, 166, $('#nombre').value.trim()); marca(v.sexo === 'M' ? 511.6 : 554.5, 158.6);
+    t(68, 209, 194, v.nacionalidad); t(383, 209, 188, v.pasaporte.toUpperCase());
+    t(68, 255, 500, v.direccion); t(90, 301, 165, v.telefono); t(317, 301, 255, v.correo);
+    t(96, 347, 170, rep[0]); t(294, 347, 166, rep[1]); marca(rep[4] === 'F' ? 549 : 511.6, 342.6);
+    t(68, 393, 192, rep[2]); t(380, 393, 190, rep[3]);
+    t(123, 439, 105, rep[5]); t(267, 439, 305, rep[6]); t(90, 485, 165, rep[7]); t(317, 485, 255, rep[8]);
+    var css = 'body{margin:0;font-family:Arial,sans-serif;color:#000}.hoja{container-type:inline-size;position:relative;max-width:816px;margin:0 auto;aspect-ratio:612/792}' +
+      '.hoja img{display:block;width:100%;height:100%}.hoja span{position:absolute;white-space:nowrap;line-height:1.1}.hoja .x{transform:translate(-50%,-50%);font-weight:700;font-size:1.8cqw}' +
+      '.fin{max-width:720px;margin:10px auto 40px;padding:22px 26px;background:#eef4f9;border:1px solid #d9e2ec;border-left:6px solid #7ec64e;border-radius:12px;color:#1f3555}' +
+      '.fin h3{margin:0 0 10px}.fin ol{margin:0 0 18px;padding-left:22px;line-height:1.6}.fin button{display:block;width:100%;background:#7ec64e;color:#1f3555;border:0;border-radius:12px;padding:16px;font:bold 18px Arial,sans-serif;cursor:pointer}' +
+      '@page{size:letter;margin:0}@media print{.fin{display:none}.hoja{width:8.5in;max-width:none}}';
+    var html = '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Carta poder</title><style>' + css + '</style></head><body>' +
+      '<div class="hoja"><img alt="" src="' + new URL('poder.png', location.href).href + '">' + out + '</div>' +
+      '<div class="fin"><h3>Siguientes pasos</h3><ol><li>Imprime la carta en hoja tamaño carta.</li><li>Fírmala donde dice «Applicant’s Signature», igual que en tu pasaporte.</li><li>Entréganosla en original junto con tu pasaporte.</li></ol>' +
+      '<button onclick="window.print()">🖨️ Imprimir o guardar como PDF</button></div></body></html>';
+    var w = window.open('', '_blank');
+    if (!w) { msg.textContent = 'Tu navegador bloqueó la ventana. Permite las ventanas emergentes de esta página e inténtalo de nuevo.'; return; }
+    w.document.open(); w.document.write(html); w.document.close();
+  }
+  var hoy = new Date();
+  $('#p-fecha').value = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-' + String(hoy.getDate()).padStart(2, '0');
+  $('#ver-poder').addEventListener('click', poder);
   agrega('tramo', '#tramos', 'Tramo');
   agrega('hotel', '#hoteles', 'Quien reservó');
   $('#mas-tramo').addEventListener('click', function () { agrega('tramo', '#tramos', 'Tramo'); });
