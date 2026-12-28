@@ -1028,27 +1028,47 @@ function arranca() {
       im.src = u;
     });
   }
+  // Fotos HEIC (iPhone): los navegadores que no saben abrirlas (Chrome, Edge, Firefox, Android) las convierten con un decodificador
+  // que se descarga solo en ese caso (lib/heic-to.js, LGPL-3.0, libheif). La foto no sale del teléfono o la computadora del cliente.
+  var cargaHeic = null;
+  function decodificadorHeic() {
+    if (window.HeicTo) return Promise.resolve(window.HeicTo);
+    if (!cargaHeic) cargaHeic = new Promise(function (ok, ko) {
+      var sc = DOM.createElement('script'); sc.src = 'lib/heic-to.js?v=1.6.7';
+      sc.onload = function () { window.HeicTo ? ok(window.HeicTo) : ko(new Error('heic')); };
+      sc.onerror = function () { cargaHeic = null; sc.remove(); ko(new Error('heic')); };
+      DOM.head.appendChild(sc);
+    });
+    return cargaHeic;
+  }
+  // Foto ya abierta por el navegador (o convertida) → JPEG de 2200 px como máximo
+  function reduce(fuente, nombre) {
+    return cargaImagen(fuente).then(function (im) {
+      var k = Math.min(1, 2200 / Math.max(im.w, im.h));
+      var c = DOM.createElement('canvas'); c.width = Math.max(1, Math.round(im.w * k)); c.height = Math.max(1, Math.round(im.h * k));
+      c.getContext('2d').drawImage(im.img, 0, 0, c.width, c.height);
+      im.libera();
+      function toBlob(q) { return new Promise(function (ok) { c.toBlob(ok, 'image/jpeg', q); }); }
+      return toBlob(0.88).then(function (b) {
+        if (!b) throw new Error('canvas');   // Safari sin memoria: se manda tal cual
+        return b.size > 2.5 * 1048576 ? toBlob(0.7).then(function (b2) { return b2 || b; }) : b;
+      }).then(function (b) { return { blob: b, name: nombre.replace(/\.\w+$/, '') + '.jpg', mime: 'image/jpeg' }; });
+    });
+  }
   function prepara(file) {
-    // cualquier imagen (también TIFF, GIF, BMP o sin tipo pero con extensión de imagen) se convierte a JPEG antes de subir
+    // cualquier imagen (también HEIC, TIFF, GIF, BMP o sin tipo pero con extensión de imagen) se convierte a JPEG antes de subir
     var esImg = /^image\//i.test(file.type) || /\.(jpe?g|png|webp|heic|heif|bmp|gif|tiff?)$/i.test(file.name);
-    if (esImg) {
-      return cargaImagen(file).then(function (im) {
-        var k = Math.min(1, 2200 / Math.max(im.w, im.h));
-        var c = DOM.createElement('canvas'); c.width = Math.max(1, Math.round(im.w * k)); c.height = Math.max(1, Math.round(im.h * k));
-        c.getContext('2d').drawImage(im.img, 0, 0, c.width, c.height);
-        im.libera();
-        function toBlob(q) { return new Promise(function (ok) { c.toBlob(ok, 'image/jpeg', q); }); }
-        return toBlob(0.88).then(function (b) {
-          if (!b) throw new Error('canvas');   // Safari sin memoria: se manda tal cual
-          return b.size > 2.5 * 1048576 ? toBlob(0.7).then(function (b2) { return b2 || b; }) : b;
-        }).then(function (b) { return { blob: b, name: file.name.replace(/\.\w+$/, '') + '.jpg', mime: 'image/jpeg' }; });
-      }).catch(function () {
-        // no se pudo convertir: solo se manda tal cual si el servidor acepta ese formato; si no, aviso claro
-        if (/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type)) return crudo(file);
-        throw new Error('este navegador no puede abrir ese formato de foto (' + (file.type || (file.name.match(/\.\w+$/) || ['?'])[0]) + '). Guárdala o compártela como JPG o PNG, o tómala de nuevo con la cámara, y vuelve a elegirla.');
-      });
-    }
-    return Promise.resolve(crudo(file));
+    if (!esImg) return Promise.resolve(crudo(file));
+    var p = reduce(file, file.name);
+    if (/^image\/hei[cf]/i.test(file.type) || /\.(heic|heif)$/i.test(file.name)) p = p.catch(function () {
+      return decodificadorHeic().then(function (conv) { return conv({ blob: file, type: 'image/jpeg', quality: 0.92 }); })
+        .then(function (jpg) { return reduce(jpg, file.name); });
+    });
+    return p.catch(function () {
+      // no se pudo convertir: solo se manda tal cual si el servidor acepta ese formato; si no, aviso claro
+      if (/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type)) return crudo(file);
+      throw new Error('este navegador no puede abrir ese formato de foto (' + (file.type || (file.name.match(/\.\w+$/) || ['?'])[0]) + '). Guárdala o compártela como JPG o PNG, o tómala de nuevo con la cámara, y vuelve a elegirla.');
+    });
   }
   function crudo(file) {
     if (file.size > 15 * 1048576) throw new Error('«' + file.name + '» pesa más de 15 MB. Mándalo por WhatsApp a nuestro equipo o toma una foto más ligera.');
